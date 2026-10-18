@@ -180,6 +180,12 @@ def main():
                       body={'status': 'grading', 'progress': {'stage': 'grading', 'total': 29, 'done': 17}}, headers=AUTH)
         check('更新任务进度', s == 200 and json.loads(b)['progress']['done'] == 17, b[:160])
 
+        # standard_answer_images 回归：上传向导提交管线第 2 步（曾因不在 allowed 白名单 400）
+        s, _, b = req('PATCH', '/api/db/tasks/9年级2班_第2次作业_20261018_200000',
+                      body={'standard_answer_images': [{'index': 1, 'path': p1}, {'index': 2, 'path': p2}]}, headers=AUTH)
+        ok = s == 200 and len(json.loads(b)['standard_answer_images']) == 2
+        check('更新标准答案图列表', ok, (s, b[:160]))
+
         s, _, b = req('GET', '/api/db/tasks', headers=AUTH)
         tasks = json.loads(b)
         check('任务列表含该任务', any(t['task_id'].endswith('20261018_200000') for t in tasks), len(tasks))

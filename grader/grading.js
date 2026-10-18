@@ -87,6 +87,8 @@
    * 生成 worker 的 deps.gradeStudent。
    * ctx = {adapters, task, expectedQuestions, expectedTotal, model, fetchImageAsDataUrl,
    *        prompt, validate, now, onStage, onDelta}
+   * fetchImageAsDataUrl(url) 收到的是「存储路径经 adapters.storage.imageUrl 解析后的 URL」
+   * （无 storage 适配器时为路径本身），需返回 dataURL。
    */
   function createGradeStudent(ctx) {
     ctx = ctx || {}
@@ -103,7 +105,12 @@
       const images = []
       for (const p of paths) {
         if (ctx.onStage) ctx.onStage(student, 'fetch', p)
-        images.push({ kind: 'dataurl', url: await fetchDataUrl(p) })
+        // 存储路径 → 可 fetch 的 URL：优先走适配器（云=签名 URL / 自部署=/api/files/…）；
+        // 无 storage 适配器时（纯单测）退化为路径本身
+        const url = (ctx.adapters && ctx.adapters.storage && typeof ctx.adapters.storage.imageUrl === 'function')
+          ? await ctx.adapters.storage.imageUrl(p)
+          : p
+        images.push({ kind: 'dataurl', url: await fetchDataUrl(url) })
       }
       if (ctx.onStage) ctx.onStage(student, 'llm')
       if (!modelPromise) {
@@ -120,8 +127,8 @@
 
   /**
    * 判分结果 → students 表更新 patch（snake_case，字段集与 server/app.py allowed 一致）。
-   * 姓名覆盖规则：仅当原姓名缺失或来自姓名图（name_source=image）时采纳识别名，
-   * 防止 LLM 误识别覆盖教师录入的姓名。
+   * 姓名填充规则：教师录入的姓名始终优先；仅当原姓名为空时采纳识别名并记 name_confidence。
+   * （姓名图是给 LLM 识别用的输入，不是覆盖源——本地测试曾暴露误覆盖问题）
    */
   function studentPatchFromResult(student, result, nowIso) {
     const patch = {
@@ -133,7 +140,7 @@
       graded_at: nowIso,
     }
     const recognized = result.name && String(result.name).trim() && String(result.name).trim() !== '(待识别)'
-    if (recognized && (!student.name || student.name_source === 'image')) {
+    if (recognized && !student.name) {
       patch.name = String(result.name).trim()
     }
     if (result.nameConfidence === 'high' || result.nameConfidence === 'low') {

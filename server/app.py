@@ -392,7 +392,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not patch:
             return self._send_json({'error': '空更新'}, 400)
         allowed = {'status', 'results', 'class_summary', 'graded_at', 'progress', 'student_count',
-                   'answer_key_id', 'duplicate_of', 'grading_concurrency'}
+                   'answer_key_id', 'duplicate_of', 'grading_concurrency', 'standard_answer_images'}
         sets, vals = [], []
         for k, v in patch.items():
             if k not in allowed:

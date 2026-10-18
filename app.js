@@ -143,9 +143,17 @@
       if (!/^image\//.test(f.type)) { toast('仅支持图片文件'); return }
       var item = { id: nextId(), file: f, url: URL.createObjectURL(f), rot: 0 }
       if (naturalFlag) {
-        var img = new Image()
-        img.onload = function () { item.natural = { w: img.naturalWidth, h: img.naturalHeight }; URL.revokeObjectURL(img.src) }
-        img.src = item.url
+        // 探测原始尺寸用于「横向？旋转」提示；不得 revoke item.url——缩略图仍在引用它
+        if (window.createImageBitmap) {
+          window.createImageBitmap(f).then(function (bmp) {
+            item.natural = { w: bmp.width, h: bmp.height }
+            if (bmp.close) bmp.close()
+          }).catch(function () {})
+        } else {
+          var img = new Image()
+          img.onload = function () { item.natural = { w: img.naturalWidth, h: img.naturalHeight } }
+          img.src = item.url
+        }
       }
       list.push(item)
     })

@@ -432,7 +432,13 @@ test('studentPatchFromResult 不覆盖教师录入姓名（name_source=text）',
   assert.ok(!('name' in patch))
   assert.strictEqual(patch.name_confidence, 'high')
 })
-test('studentPatchFromResult 姓名图来源可被识别名覆盖', () => {
+test('studentPatchFromResult 有姓名图但有录入姓名时不覆盖（教师录入始终优先）', () => {
+  // 回归：name_source=image 曾成为覆盖条件，导致教师录入姓名被 LLM 识别名顶掉
+  const result = { name: '识别错名', nameConfidence: 'high', questions: [], score: 1, totalScore: 2, summary: '' }
+  const patch = grading.studentPatchFromResult({ idx: 1, name: '张三', name_source: 'image' }, result, 'x')
+  assert.ok(!('name' in patch))
+})
+test('studentPatchFromResult 姓名为空时采纳识别名', () => {
   const result = { name: '李柯', nameConfidence: 'low', questions: [], score: 1, totalScore: 2, summary: '' }
   const patch = grading.studentPatchFromResult(GRADE_STUS[1], result, 'x')
   assert.strictEqual(patch.name, '李柯')
@@ -444,6 +450,45 @@ test('studentPatchFromError 仅记 error_summary（保持 pending 可续判）',
 test('toWorkerStudents 把 grading_status 映射为 gradingStatus', () => {
   const ws = grading.toWorkerStudents([{ idx: 1, grading_status: 'graded' }, { idx: 2, grading_status: 'pending' }, { idx: 3 }])
   assert.deepStrictEqual(ws.map((s) => s.gradingStatus), ['graded', 'pending', 'pending'])
+})
+
+/* ================= 7. index.html 脚本图完整性 ================= */
+// 回归：adapters/cloud.js 与 adapters/local.js 曾未被 index.html 加载，
+// 导致 getAdapters() 必抛「LocalAdapters is not a function」（本地测试暴露的 P0 blocker）。
+// 本节省样防止再犯：每个定义 window 全局的本地 JS，都必须出现在 index.html 的 script 图中。
+section('index.html 脚本图')
+const fs = require('fs')
+const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
+const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
+  'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
+  'grader/worker.js', 'grader/grading.js', 'config.js', 'app.js']
+
+test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
+  const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
+  const missing = htmlScripts.filter((s) => s.indexOf('://') === -1 &&
+    optional.indexOf(s) === -1 && !fs.existsSync(path.join(ROOT, s)))
+  assert.deepStrictEqual(missing, [])
+})
+test('index.html 加载 adapters/cloud.js 与 adapters/local.js', () => {
+  assert.ok(htmlScripts.includes('adapters/cloud.js'), '缺少 adapters/cloud.js')
+  assert.ok(htmlScripts.includes('adapters/local.js'), '缺少 adapters/local.js')
+})
+test('index.html 加载全部 grader 模块', () => {
+  for (const m of ['format', 'stats', 'validate', 'prompt', 'worker', 'grading']) {
+    assert.ok(htmlScripts.includes('grader/' + m + '.js'), '缺少 grader/' + m + '.js')
+  }
+})
+test('每个 window 全局的定义文件都被 index.html 加载', () => {
+  const defs = {}
+  for (const f of localJsFiles) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8')
+    for (const m of src.matchAll(/(?:window|globalThis|root)\.([A-Z][\w$]*)\s*=/g)) {
+      defs[m[1]] = f
+    }
+  }
+  const missing = Object.keys(defs).filter((name) => !htmlScripts.includes(defs[name]))
+  assert.deepStrictEqual(missing.map((n) => n + '@' + defs[n]), [])
 })
 
 async function runGradingAsyncTests() {
@@ -486,6 +531,20 @@ async function runGradingAsyncTests() {
       'data:image/jpeg;base64,name/2.jpg', 'data:image/jpeg;base64,hw/2a.jpg'])
     assert.strictEqual(result.name, '李柯')
     assert.strictEqual(adapters.st.modelCalls, 0) // 指定 model 不查列表
+  })
+
+  atest('gradeStudent 经 adapters.storage.imageUrl 解析取图 URL', async () => {
+    // 回归：曾把存储路径直接 fetch（浏览器按相对路径请求 → 404），真实链路必须过 imageUrl
+    const adapters = makeMockAdapters(() => okJson('X'))
+    adapters.storage = { imageUrl: (p) => 'https://signed.example/' + p }
+    const seen = []
+    const deps = grading.createGradingDeps({
+      adapters, task: { taskId: 't', standardAnswerImages: [{ index: 1, path: 'std/a.jpg' }] },
+      fetchImageAsDataUrl: async (u) => { seen.push(u); return 'data:image/jpeg;base64,' + u },
+      model: 'mock-model',
+    })
+    await deps.gradeStudent({ idx: 1, name: '甲', name_source: 'text', homework_image_paths: ['hw/1.jpg'] })
+    assert.deepStrictEqual(seen, ['https://signed.example/std/a.jpg', 'https://signed.example/hw/1.jpg'])
   })
 
   atest('集成：29 人端到端 done=29/failed=0，逐生落库 patch 完整', async () => {

@@ -221,9 +221,16 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
 <div id="modal" class="hidden"><div class="box"><h3 id="modalTitle"></h3><div id="modalBody"></div>
   <div class="actions"><button class="btn" id="modalCancel">取消</button><button class="btn btn-primary" id="modalOk">确认</button></div></div></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
 <script src="config/publicConfig.js"></script><!-- selfhost 模式 404 无害 -->
 <script src="config.js"></script>
+<script>
+// 云模式才加载 Cloud SDK：自部署模式不依赖 CDN，避免海外/校园网不可达时阻塞整体启动
+if (window.APP_CONFIG.mode === 'cloud') {
+  document.write('<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"><\/script>')
+}
+</script>
+<script src="adapters/cloud.js"></script>
+<script src="adapters/local.js"></script>
 <script src="adapters/index.js"></script>
 <script src="grader/format.js"></script>
 <script src="grader/stats.js"></script>
