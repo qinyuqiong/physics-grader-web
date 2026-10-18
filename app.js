@@ -120,7 +120,7 @@
   function thumbHtml(item, label) {
     var warn = item.natural && item.natural.w > item.natural.h ? '<span class="warn">横向？旋转</span>' : ''
     return '<div class="thumb" data-id="' + item.id + '">' + warn +
-      '<img src="' + item.url + '" alt="">' +
+      window.UiThumb.thumbImgHtml(item, 110, 82) +
       '<button class="x" data-act="del" title="移除">×</button>' +
       '<button class="rot" data-act="rot">旋转' + (item.rot ? ' ' + item.rot + '°' : '') + '</button>' +
       '<div class="t">' + label + '</div></div>'
@@ -195,10 +195,18 @@
     if (!state.draft.students.length) { box.innerHTML = '<p class="muted">尚未添加学生。</p>'; return }
     box.innerHTML = state.draft.students.map(function (st, si) {
       var namePart = st.nameImg
-        ? '<div class="thumb" data-id="' + st.nameImg.id + '" data-si="' + si + '" data-kind="name"><img src="' + st.nameImg.url + '"><button class="x" data-act="del">×</button><button class="rot" data-act="rot">旋转</button><div class="t">姓名图</div></div>'
+        ? '<div class="thumb" data-id="' + st.nameImg.id + '" data-si="' + si + '" data-kind="name">' +
+          window.UiThumb.thumbImgHtml(st.nameImg, 110, 82) +
+          '<button class="x" data-act="del">×</button>' +
+          '<button class="rot" data-act="rot">旋转' + (st.nameImg.rot ? ' ' + st.nameImg.rot + '°' : '') + '</button>' +
+          '<div class="t">姓名图</div></div>'
         : '<div class="thumb" data-si="' + si + '" data-kind="name" style="height:82px;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:12px">未传姓名图</div>'
       var hwPart = st.hwImgs.map(function (it) {
-        return '<div class="thumb" data-id="' + it.id + '" data-si="' + si + '" data-kind="hw"><img src="' + it.url + '"><button class="x" data-act="del">×</button><button class="rot" data-act="rot">旋转' + (it.rot ? ' ' + it.rot + '°' : '') + '</button><div class="t">作业图</div></div>'
+        return '<div class="thumb" data-id="' + it.id + '" data-si="' + si + '" data-kind="hw">' +
+          window.UiThumb.thumbImgHtml(it, 110, 82) +
+          '<button class="x" data-act="del">×</button>' +
+          '<button class="rot" data-act="rot">旋转' + (it.rot ? ' ' + it.rot + '°' : '') + '</button>' +
+          '<div class="t">作业图</div></div>'
       }).join('')
       return '<div class="stu"><h5>' + (si + 1) + '. ' + (st.name ? escapeHtml(st.name) : '（待识别）') +
         ' <button class="btn btn-sm btn-bad" data-rmstu="' + si + '">删除</button></h5>' +
@@ -209,7 +217,15 @@
     }).join('')
     // 绑定
     box.querySelectorAll('[data-rmstu]').forEach(function (b) {
-      b.onclick = function () { state.draft.students.splice(+b.getAttribute('data-rmstu'), 1); renderStudents() }
+      b.onclick = function () {
+        var ri = +b.getAttribute('data-rmstu')
+        var st = state.draft.students[ri]
+        if (st) { // 删学生时释放其图片 URL，避免 blob 泄漏
+          if (st.nameImg && st.nameImg.url) URL.revokeObjectURL(st.nameImg.url)
+          ;(st.hwImgs || []).forEach(function (im) { if (im.url) URL.revokeObjectURL(im.url) })
+        }
+        state.draft.students.splice(ri, 1); renderStudents()
+      }
     })
     box.querySelectorAll('[data-addname]').forEach(function (inp) {
       inp.onchange = function () {
@@ -236,7 +252,19 @@
       var list = kind === 'name' ? [state.draft.students[si].nameImg] : state.draft.students[si].hwImgs
       var del = el.querySelector('[data-act=del]')
       if (del) del.onclick = function () {
-        var idx = list.findIndex(function (x) { return x && x.id === el.getAttribute('data-id') })
+        var id = el.getAttribute('data-id')
+        if (kind === 'name') {
+          // 姓名图删除必须清空 students[si].nameImg 本身：
+          // 此前只 splice 临时数组 [nameImg]（状态未变→UI 不变），URL 却已 revoke（裂图）
+          var cur = state.draft.students[si].nameImg
+          if (cur && cur.id === id) {
+            URL.revokeObjectURL(cur.url)
+            state.draft.students[si].nameImg = null
+            renderStudents()
+          }
+          return
+        }
+        var idx = list.findIndex(function (x) { return x && x.id === id })
         if (idx > -1) { URL.revokeObjectURL(list[idx].url); list.splice(idx, 1); renderStudents() }
       }
       var rot = el.querySelector('[data-act=rot]')

@@ -10,6 +10,7 @@ tests/smoke_server.py — 自部署服务端到端冒烟（stdlib urllib，零�
 """
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -192,6 +193,19 @@ def main():
 
         s, _, b = req('GET', '/api/llm/models', headers=AUTH)
         check('无 Key 时模型列表为空', s == 200 and json.loads(b)['models'] == [], b[:80])
+
+        print('\n== 冒烟：脚本图可伺服性 ==')
+        # 回归：index.html 引用的脚本必须在服务端可伺服（曾漏 adapters 双文件、ui/ 目录未放行）
+        with open(os.path.join(APP, 'index.html'), encoding='utf-8') as f:
+            html = f.read()
+        for s in re.findall(r'<script src="([^"]+)"></script>', html):
+            if '://' in s:
+                continue
+            st, _, _ = req('GET', '/' + s, headers=AUTH)
+            if s == 'config/publicConfig.js':
+                check('脚本 %s 自部署 404（设计内）' % s, st == 404, st)
+            else:
+                check('脚本可伺服 %s' % s, st == 200, st)
 
         print('\n== 冒烟：登出与未登录 ==')
         s, _, _ = req('DELETE', '/api/session', headers=AUTH)

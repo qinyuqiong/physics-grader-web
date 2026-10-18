@@ -324,9 +324,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         fp = os.path.normpath(os.path.join(APP_ROOT, rel))
         if not fp.startswith(APP_ROOT) or not os.path.isfile(fp):
             return self._send_json({'error': 'Not Found'}, 404)
-        # 仅放行应用自身资源目录（config/adapters/grader/根级单文件）
+        # 仅放行应用自身资源目录（config/adapters/grader/ui/根级单文件）
         top = rel.split('/')[0]
-        if top not in ('config', 'adapters', 'grader') and '/' in rel:
+        if top not in ('config', 'adapters', 'grader', 'ui') and '/' in rel:
             return self._send_json({'error': 'Not Found'}, 404)
         self._send_file(fp)
 

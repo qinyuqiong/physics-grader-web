@@ -462,7 +462,7 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'config.js', 'app.js']
+  'grader/worker.js', 'grader/grading.js', 'ui/thumb.js', 'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
   const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
@@ -489,6 +489,37 @@ test('每个 window 全局的定义文件都被 index.html 加载', () => {
   }
   const missing = Object.keys(defs).filter((name) => !htmlScripts.includes(defs[name]))
   assert.deepStrictEqual(missing.map((n) => n + '@' + defs[n]), [])
+})
+
+/* ================= 8. ui/thumb.js（缩略图旋转辅助） ================= */
+// 回归：旋转图片时缩略图曾不跟随（按钮有度数、图不转），教师无法判断旋转状态
+section('ui/thumb.js')
+const thumbMod = require(path.join(ROOT, 'ui', 'thumb.js'))
+
+test('rotScale：0/180→1；90/270/越界值→宽高比补偿', () => {
+  const r = Math.max(110 / 82, 82 / 110)
+  assert.strictEqual(thumbMod.rotScale(0, 110, 82), 1)
+  assert.strictEqual(thumbMod.rotScale(180, 110, 82), 1)
+  assert.strictEqual(thumbMod.rotScale(90, 110, 82), r)
+  assert.strictEqual(thumbMod.rotScale(270, 110, 82), r)
+  assert.strictEqual(thumbMod.rotScale(450, 110, 82), r)
+  assert.strictEqual(thumbMod.rotScale(-90, 110, 82), r)
+  assert.strictEqual(thumbMod.rotScale(undefined, 110, 82), 1)
+  assert.strictEqual(thumbMod.rotScale('abc', 110, 82), 1)
+})
+test('thumbImgHtml：无旋转无 style；90° 带 rotate+scale', () => {
+  const a = thumbMod.thumbImgHtml({ url: 'blob:abc', rot: 0 }, 110, 82)
+  assert.ok(a.indexOf('style') === -1, a)
+  assert.ok(a.indexOf('src="blob:abc"') > -1)
+  const b = thumbMod.thumbImgHtml({ url: 'blob:abc', rot: 90 }, 110, 82)
+  assert.ok(b.indexOf('transform:rotate(90deg) scale(1.341)') > -1, b)
+  const c = thumbMod.thumbImgHtml({ url: 'blob:abc', rot: 180 }, 110, 82)
+  assert.ok(c.indexOf('transform:rotate(180deg) scale(1.000)') > -1, c)
+})
+test('thumbImgHtml：URL 引号转义防注入', () => {
+  const h = thumbMod.thumbImgHtml({ url: 'blob:x"onerror=alert(1)', rot: 0 }, 110, 82)
+  assert.ok(h.indexOf('"onerror') === -1, h)
+  assert.ok(h.indexOf('&quot;') > -1)
 })
 
 async function runGradingAsyncTests() {
