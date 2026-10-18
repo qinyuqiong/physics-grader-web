@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+tests/smoke_server.py — 自部署服务端到端冒烟（stdlib urllib，零依赖）
+
+流程：起服务（临时数据目录）→ 静态页 → 会话（错口令/对口令/登出）→ 建任务 →
+      上传 2 张图 → 取图字节一致 → 学生增查改 → 名册读写 → 任务列表/进度更新 →
+      LLM 模型列表（无 Key 为空）→ 未登录 401。
+运行：python tests/smoke_server.py   （预期：全部通过，退出码 0）
+"""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.dirname(HERE)
+SERVER = os.path.join(APP, 'server', 'app.py')
+PORT = 8799
+BASE = 'http://127.0.0.1:%d' % PORT
+PASSWORD = 'smoke-test'
+
+
+def make_tiny_png():
+    """1x1 红色 PNG（纯 stdlib 构造，字节确定）"""
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack('>I', len(data)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+    sig = b'\x89PNG\r\n\x1a\n'
+    ihdr = struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)
+    idat = zlib.compress(b'\x00\xff\x00\x00')
+    return sig + chunk(b'IHDR', ihdr) + chunk(b'IDAT', idat) + chunk(b'IEND', b'')
+
+
+TINY_PNG = make_tiny_png()
+
+passed = 0
+failed = 0
+
+
+def check(name, cond, detail=''):
+    global passed, failed
+    if cond:
+        passed += 1
+        print('  ok  ' + name)
+    else:
+        failed += 1
+        print('  FAIL ' + name + (' :: ' + str(detail) if detail else ''))
+
+
+def req(method, path, body=None, headers=None, raw_body=None):
+    r = urllib.request.Request(BASE + urllib.parse.quote(path, safe='/'), method=method)
+    for k, v in (headers or {}).items():
+        r.add_header(k, v)
+    data = None
+    if raw_body is not None:
+        data = raw_body
+    elif body is not None:
+        data = json.dumps(body).encode('utf-8')
+        r.add_header('Content-Type', 'application/json')
+    try:
+        resp = urllib.request.urlopen(r, data=data, timeout=30)
+        return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read()
+
+
+def multipart_upload(path_field, filename, content):
+    boundary = '----smokeBoundary7f3a9'
+    parts = []
+    parts.append(('--' + boundary + '\r\nContent-Disposition: form-data; name="path"\r\n\r\n' +
+                  path_field + '\r\n').encode('utf-8'))
+    parts.append(('--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="' +
+                  filename + '"\r\nContent-Type: image/jpeg\r\n\r\n').encode('utf-8') + content +
+                 b'\r\n')
+    parts.append(('--' + boundary + '--\r\n').encode('utf-8'))
+    return b''.join(parts), 'multipart/form-data; boundary=' + boundary
+
+
+def main():
+    global passed, failed
+    tmp = tempfile.mkdtemp(prefix='grader-smoke-')
+    env = dict(os.environ)
+    env['GRADER_PASSWORD'] = PASSWORD
+    env['GRADER_DATA_DIR'] = tmp
+    env['PORT'] = str(PORT)
+    env['HOST'] = '127.0.0.1'
+    proc = subprocess.Popen([sys.executable, SERVER], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    try:
+        # 等服务就绪
+        ready = False
+        for _ in range(50):
+            try:
+                s, _, _ = req('GET', '/')
+                if s == 200:
+                    ready = True
+                    break
+            except Exception:
+                time.sleep(0.2)
+        check('服务启动并返回 200', ready)
+
+        print('\n== 冒烟：静态页与会话 ==')
+        s, h, b = req('GET', '/')
+        check('GET / 为 HTML', s == 200 and b'<!DOCTYPE html>' in b, s)
+        s, _, b = req('GET', '/api/session')
+        check('未登录 signedIn=false', s == 200 and json.loads(b)['signedIn'] is False)
+        s, _, _ = req('POST', '/api/session', body={'password': 'wrong'})
+        check('错误口令 401', s == 401, s)
+        s, h, b = req('POST', '/api/session', body={'password': PASSWORD})
+        cookie = h.get('Set-Cookie', '')
+        token = cookie.split('grader_session=')[1].split(';')[0] if 'grader_session=' in cookie else ''
+        check('正确口令登录并种 cookie', s == 200 and bool(token), (s, cookie[:40]))
+        AUTH = {'Cookie': 'grader_session=' + token}
+
+        print('\n== 冒烟：任务与上传 ==')
+        s, _, b = req('POST', '/api/db/tasks', body={
+            'task_id': '9年级2班_第2次作业_20261018_200000', 'class_name': '9年级2班_第2次作业',
+            'class_key': '9年级2班', 'hw_count': 2, 'status': 'uploaded',
+        }, headers=AUTH)
+        check('创建任务 201', s == 201, (s, b[:120]))
+        s, _, _ = req('POST', '/api/db/tasks', body={
+            'task_id': '9年级2班_第2次作业_20261018_200000', 'class_name': '9年级2班_第2次作业',
+            'class_key': '9年级2班', 'hw_count': 2, 'status': 'uploaded',
+        }, headers=AUTH)
+        check('同 task_id 重复创建 409', s == 409, s)
+
+        body, ctype = multipart_upload('tasks/t1/std/01.png', 'std.png', TINY_PNG)
+        s, _, b = req('POST', '/api/files', headers=dict(AUTH, **{'Content-Type': ctype}), raw_body=body)
+        check('上传答案图 201', s == 201, (s, b[:120]))
+        p1 = json.loads(b)['path']
+        body, ctype = multipart_upload('tasks/t1/students/1/hw_x.png', 'hw.png', TINY_PNG)
+        s, _, b = req('POST', '/api/files', headers=dict(AUTH, **{'Content-Type': ctype}), raw_body=body)
+        p2 = json.loads(b)['path']
+        s, _, b = req('POST', '/api/files', headers=dict(AUTH, **{'Content-Type': ctype}),
+                      raw_body=multipart_upload('../evil.png', 'x.png', TINY_PNG)[0])
+        check('路径穿越被拒 400', s == 400, s)
+
+        s, h, b = req('GET', '/api/files/' + p1, headers=AUTH)
+        check('取图字节一致', s == 200 and b == TINY_PNG, s)
+
+        s, _, b = req('POST', '/api/db/tasks/9年级2班_第2次作业_20261018_200000/students',
+                      body={'students': [
+                          {'idx': 1, 'name': '李柯', 'name_source': 'image', 'name_image_path': p1,
+                           'homework_image_paths': [p2]},
+                          {'idx': 2, 'name': None, 'name_source': 'text', 'homework_image_paths': []},
+                      ]}, headers=AUTH)
+        check('批量加学生 201', s == 201, (s, b[:120]))
+        s, _, b = req('GET', '/api/db/tasks/9年级2班_第2次作业_20261018_200000/students', headers=AUTH)
+        students = json.loads(b)
+        check('学生列表 2 人', s == 200 and len(students) == 2, s)
+
+        s, _, b = req('PATCH', '/api/db/tasks/9年级2班_第2次作业_20261018_200000/students/1',
+                      body={'grading_status': 'graded', 'score': 56, 'total_score': 70}, headers=AUTH)
+        check('更新学生判分状态', s == 200 and json.loads(b)['grading_status'] == 'graded', b[:120])
+
+        s, _, b = req('PUT', '/api/db/rosters/9年级2班', body={'names': ['李柯', '曹弘瑞']}, headers=AUTH)
+        check('写入名册', s == 200 and json.loads(b)['names'] == ['李柯', '曹弘瑞'], b[:120])
+        s, _, b = req('GET', '/api/db/rosters/9年级2班', headers=AUTH)
+        check('读取名册', json.loads(b)['names'] == ['李柯', '曹弘瑞'])
+
+        s, _, b = req('PATCH', '/api/db/tasks/9年级2班_第2次作业_20261018_200000',
+                      body={'status': 'grading', 'progress': {'stage': 'grading', 'total': 29, 'done': 17}}, headers=AUTH)
+        check('更新任务进度', s == 200 and json.loads(b)['progress']['done'] == 17, b[:160])
+
+        s, _, b = req('GET', '/api/db/tasks', headers=AUTH)
+        tasks = json.loads(b)
+        check('任务列表含该任务', any(t['task_id'].endswith('20261018_200000') for t in tasks), len(tasks))
+
+        s, _, b = req('GET', '/api/llm/models', headers=AUTH)
+        check('无 Key 时模型列表为空', s == 200 and json.loads(b)['models'] == [], b[:80])
+
+        print('\n== 冒烟：登出与未登录 ==')
+        s, _, _ = req('DELETE', '/api/session', headers=AUTH)
+        check('登出 204', s == 204, s)
+        s, _, _ = req('GET', '/api/db/tasks')
+        check('未登录访问 401', s == 401, s)
+
+        print('\n========================================')
+        print('通过 %d / %d%s' % (passed, passed + failed, '，全部通过' if not failed else '，失败 %d' % failed))
+        return 0 if not failed else 1
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
