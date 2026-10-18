@@ -1,0 +1,187 @@
+/**
+ * grader/grading.js — 判分引擎：把 GraderWorker 的 deps.gradeStudent 落地（P1-1 / M4）
+ *
+ * 单学生判分管线：取图（storage URL → dataURL）→ 组装 messages（system 提示词 + 图片 parts）
+ *   → llm.chatStream 流式 → parseLlmJson → 返回结构化判分结果。
+ * 输出校验不在此模块：由 worker 的 deps.validate（GraderValidate）完成，失败由 worker 重判。
+ *
+ * 纯逻辑部分（collectImagePaths/buildGradingMessages/studentPatchFromResult/
+ * studentPatchFromError/toWorkerStudents）无 IO，可直接单测；
+ * createGradeStudent/createGradingDeps 全部经依赖注入（adapters/fetchImageAsDataUrl/
+ * prompt/validate/now），node 下用 mock 适配器可做集成测试。
+ *
+ * 浏览器挂 window.GraderGrading；node 走 module.exports。
+ */
+(function (root, factory) {
+  const api = factory()
+  if (typeof module !== 'undefined' && module.exports) module.exports = api
+  else root.GraderGrading = api
+})(typeof self !== 'undefined' ? self : globalThis, function () {
+  'use strict'
+
+  /** 依赖解析：ctx 注入 → 浏览器全局 → node require（三档兜底） */
+  function resolveMod(ctx, key, globalName, relPath) {
+    if (ctx && ctx[key]) return ctx[key]
+    if (typeof globalThis !== 'undefined' && globalThis[globalName]) return globalThis[globalName]
+    if (typeof require === 'function') return require(relPath)
+    throw new Error('缺少依赖模块: ' + globalName)
+  }
+
+  /**
+   * 图片路径收集顺序：标准答案图（按 index 升序）→ 姓名图 → 作业图。
+   * 与 grader/prompt.js 的图片说明（答案页/姓名页/作业页）严格一致，顺序错则 LLM 张冠李戴。
+   */
+  function collectImagePaths(task, student) {
+    const paths = []
+    const std = (task && task.standardAnswerImages ? task.standardAnswerImages : []).slice()
+      .sort((a, b) => (Number(a && a.index) || 0) - (Number(b && b.index) || 0))
+    for (const s of std) if (s && s.path) paths.push(s.path)
+    if (student && student.name_image_path) paths.push(student.name_image_path)
+    const hw = student && student.homework_image_paths ? student.homework_image_paths : []
+    for (const p of hw) if (p) paths.push(p)
+    return paths
+  }
+
+  /** messages[0] 必须为应用侧 system（平台要求）；user content = 1 text + N image parts */
+  function buildGradingMessages(promptMod, images) {
+    return [
+      { role: 'system', content: promptMod.buildGradingSystemPrompt() },
+      {
+        role: 'user',
+        content: [{ type: 'text', text: '请批改以下学生的作业，图片依次为：标准答案页、姓名页、作业页（可能多张）。' }]
+          .concat(promptMod.imageParts(images)),
+      },
+    ]
+  }
+
+  /** 相对路径或与本页同 origin → 同源（自部署 /api/files 需带会话 cookie）；否则跨域（云签名 URL，凭证省略） */
+  function isSameOriginUrl(url) {
+    if (typeof location === 'undefined') return false
+    if (url.indexOf('://') === -1) return true
+    return url.indexOf(location.origin) === 0
+  }
+
+  /** 默认取图实现（浏览器）：URL → fetch → blob → dataURL（V1 候选，P0 spike 定稿） */
+  async function defaultFetchDataUrl(url) {
+    const res = await fetch(url, isSameOriginUrl(url) ? { credentials: 'include' } : undefined)
+    if (!res.ok) throw new Error('取图失败 (' + res.status + ')')
+    const blob = await res.blob()
+    return await new Promise(function (resolve, reject) {
+      const fr = new FileReader()
+      fr.onload = function () { resolve(fr.result) }
+      fr.onerror = function () { reject(new Error('图片读取失败')) }
+      fr.readAsDataURL(blob)
+    })
+  }
+
+  /** 选模型：取首个未禁用模型；空列表即自部署未配 Key，明确报错 */
+  async function pickModel(adapters) {
+    if (!adapters || !adapters.llm || typeof adapters.llm.listModels !== 'function') return null
+    const models = await adapters.llm.listModels()
+    const list = (models || []).filter((m) => m && m.disabled !== true)
+    if (!list.length) throw new Error('没有可用模型（自部署模式请配置 OPENAI_API_KEY）')
+    return list[0].id
+  }
+
+  /**
+   * 生成 worker 的 deps.gradeStudent。
+   * ctx = {adapters, task, expectedQuestions, expectedTotal, model, fetchImageAsDataUrl,
+   *        prompt, validate, now, onStage, onDelta}
+   */
+  function createGradeStudent(ctx) {
+    ctx = ctx || {}
+    const promptMod = resolveMod(ctx, 'prompt', 'GraderPrompt', './prompt.js')
+    const validateMod = resolveMod(ctx, 'validate', 'GraderValidate', './validate.js')
+    const fetchDataUrl = ctx.fetchImageAsDataUrl || defaultFetchDataUrl
+    const now = ctx.now || function () { return new Date().toISOString() }
+    let modelPromise = null // 池内复用：29 人只解析一次模型
+
+    return async function gradeStudent(student) {
+      const task = ctx.task || {}
+      const paths = collectImagePaths(task, student)
+      if (!paths.length) throw new Error('该学生没有可用图片')
+      const images = []
+      for (const p of paths) {
+        if (ctx.onStage) ctx.onStage(student, 'fetch', p)
+        images.push({ kind: 'dataurl', url: await fetchDataUrl(p) })
+      }
+      if (ctx.onStage) ctx.onStage(student, 'llm')
+      if (!modelPromise) {
+        modelPromise = ctx.model ? Promise.resolve(ctx.model) : pickModel(ctx.adapters)
+      }
+      const model = await modelPromise
+      const text = await ctx.adapters.llm.chatStream(
+        { model, messages: buildGradingMessages(promptMod, images) },
+        ctx.onDelta
+      )
+      return validateMod.parseLlmJson(text)
+    }
+  }
+
+  /**
+   * 判分结果 → students 表更新 patch（snake_case，字段集与 server/app.py allowed 一致）。
+   * 姓名覆盖规则：仅当原姓名缺失或来自姓名图（name_source=image）时采纳识别名，
+   * 防止 LLM 误识别覆盖教师录入的姓名。
+   */
+  function studentPatchFromResult(student, result, nowIso) {
+    const patch = {
+      grading_status: 'graded',
+      score: Number.isFinite(result.score) ? result.score : null,
+      total_score: Number.isFinite(result.totalScore) ? result.totalScore : null,
+      summary: result.summary == null ? '' : String(result.summary),
+      grading_result: result,
+      graded_at: nowIso,
+    }
+    const recognized = result.name && String(result.name).trim() && String(result.name).trim() !== '(待识别)'
+    if (recognized && (!student.name || student.name_source === 'image')) {
+      patch.name = String(result.name).trim()
+    }
+    if (result.nameConfidence === 'high' || result.nameConfidence === 'low') {
+      patch.name_confidence = result.nameConfidence
+    }
+    return patch
+  }
+
+  /** 失败学生 patch：只记错误摘要；grading_status 保持 pending，续判时自动重试 */
+  function studentPatchFromError(err) {
+    return { error_summary: (err && err.message) ? String(err.message) : String(err) }
+  }
+
+  /** DB 行（snake_case grading_status）→ worker 期望形状（gradingStatus） */
+  function toWorkerStudents(students) {
+    return (students || []).map(function (s) {
+      return Object.assign({}, s, { gradingStatus: s.gradingStatus || s.grading_status || 'pending' })
+    })
+  }
+
+  /** 组装 GraderWorker.gradeTask 的完整 deps（validate 口径 + 进度/落库回调透传） */
+  function createGradingDeps(ctx) {
+    ctx = ctx || {}
+    const validateMod = resolveMod(ctx, 'validate', 'GraderValidate', './validate.js')
+    return {
+      gradeStudent: createGradeStudent(ctx),
+      validate: function (result, student) {
+        return validateMod.validateGradingResult(result, {
+          expectedQuestions: ctx.expectedQuestions,
+          expectedTotal: ctx.expectedTotal,
+        })
+      },
+      concurrency: ctx.concurrency,
+      maxRetries: ctx.maxRetries,
+      baseDelayMs: ctx.baseDelayMs,
+      sleep: ctx.sleep,
+      onProgress: ctx.onProgress,
+      onStudentDone: ctx.onStudentDone,
+    }
+  }
+
+  return {
+    collectImagePaths,
+    buildGradingMessages,
+    createGradeStudent,
+    createGradingDeps,
+    studentPatchFromResult,
+    studentPatchFromError,
+    toWorkerStudents,
+  }
+})

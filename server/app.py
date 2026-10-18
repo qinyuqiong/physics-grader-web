@@ -55,7 +55,9 @@ CONTENT_TYPES = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
     '.svg': 'image/svg+xml', '.md': 'text/plain; charset=utf-8',
 }
-SAFE_PATH_RE = re.compile(r'^[A-Za-z0-9_\-/\.]+$')
+# 允许 Unicode 单词字符（班级名/任务 ID 含中文，如 9年级2班_第1次作业_xxx）；
+# 仍阻断控制符、空格、%?#& 等特殊字符；路径穿越由 safe_rel_path 的 '..' 段检查兜底
+SAFE_PATH_RE = re.compile(r'^[\w./-]+$')
 IMAGE_EXT_RE = re.compile(r'\.(png|jpe?g)$', re.IGNORECASE)
 
 

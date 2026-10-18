@@ -22,10 +22,10 @@
 | `config.js` | 模式开关 + 各适配器配置（`MODE = 'cloud' \| 'selfhost'`） |
 | `config/publicConfig.js` | 云模式真值（endpoint/publishableKey 等，已 ignore；模板见 `publicConfig.example.js`） |
 | `adapters/` | `index.js` 惰性入口 + `cloud.js`（SDK 直连）+ `local.js`（fetch 本地服务） |
-| `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径，回归 grade_results.py）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判，P1 接入 UI） |
+| `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径，回归 grade_results.py）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判）/ `grading`（判分引擎：取图→消息组装→落库 patch，P1-1） |
 | `server/` | 自部署模式 Python 单端口服务（stdlib 零依赖） |
 | `tests/` | `run_all.js`（node 纯逻辑单测）+ `smoke_server.py`（服务端到端冒烟） |
-| `docs/` | 工程文档（spike 结论、部署记录等，P0 后补） |
+| `docs/` | 工程文档（架构分析与工作计划、spike 结论、部署记录等） |
 
 ## Git 约定
 
@@ -71,8 +71,8 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 ## 测试
 
 ```bash
-node tests/run_all.js          # 纯逻辑单测（当前 32 项：统计口径/校验/并发池/重试/续判）
-python tests/smoke_server.py   # 服务端到端冒烟（当前 20 项：会话/任务/上传/名册/进度/401）
+node tests/run_all.js          # 纯逻辑单测（当前 48 项：统计口径/校验/并发池/重试/续判/判分引擎集成）
+python tests/smoke_server.py   # 服务端到端冒烟（当前 22 项：会话/任务/上传/中文路径/名册/进度/401）
 ```
 
 两条命令预期全绿、退出码 0；统计口径回归基线为 `.workbuddy/skills/grading-dir-grader/scripts/grade_results.py`。
@@ -80,5 +80,5 @@ python tests/smoke_server.py   # 服务端到端冒烟（当前 20 项：会话/
 ## 当前状态
 
 - P0 已完成（tag `v0.1.0`）：云服务激活 + 四表 RLS、适配层、自部署服务、M1 上传向导、纯逻辑单测 + 冒烟。
-- P1 下一步：M3 闸门前置、M4 判分 UI 接入（grader/worker.js 已就绪）、M5 复核、M2 缺交弹窗、进度条实时化。
-- 已知边界：云模式登录/判分需发布后 HTTPS 域名验证（平台 Origin 限制，非缺陷）；判分中页面需保持打开（断点续判兜底）。
+- P1 进行中：M4 判分引擎与 UI 已接入（P1-1，分支 `feat/grading-engine`：grader/grading.js + 任务详情「开始判分」，并发 3、失败重试、断点续判、逐生落库）。下一步 M3 闸门前置、M5 复核、M2 缺交弹窗、进度条实时化。
+- 已知边界：云模式登录/判分需发布后 HTTPS 域名验证（平台 Origin 限制，非缺陷）；判分中页面需保持打开（断点续判兜底）；中文路径上传依赖服务端 `SAFE_PATH_RE` 已放行 Unicode（2026-10-18 修复，冒烟有回归用例）。

@@ -147,6 +147,15 @@ def main():
         s, h, b = req('GET', '/api/files/' + p1, headers=AUTH)
         check('取图字节一致', s == 200 and b == TINY_PNG, s)
 
+        # 中文路径回归：班级名/任务 ID 含中文（9年级2班_第1次作业_…）曾因路径白名单不含中文被 400
+        body, ctype = multipart_upload('tasks/9年级2班_第1次作业_20261018_200000/std/01.png', 'std.png', TINY_PNG)
+        s, _, b = req('POST', '/api/files', headers=dict(AUTH, **{'Content-Type': ctype}), raw_body=body)
+        check('中文路径上传 201', s == 201, (s, b[:120]))
+        if s == 201:
+            p3 = json.loads(b)['path']
+            s, _, b = req('GET', '/api/files/' + p3, headers=AUTH)
+            check('中文路径取图字节一致', s == 200 and b == TINY_PNG, s)
+
         s, _, b = req('POST', '/api/db/tasks/9年级2班_第2次作业_20261018_200000/students',
                       body={'students': [
                           {'idx': 1, 'name': '李柯', 'name_source': 'image', 'name_image_path': p1,
