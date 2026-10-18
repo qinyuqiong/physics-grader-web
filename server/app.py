@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+physics-grader-web/server/app.py — 自部署模式单端口服务（纯标准库，零依赖）
+
+职责（对应 adapters/local.js 的接口契约）：
+  1. 静态托管 index.html / config / adapters / grader（同目录向上两级为应用根）
+  2. /api/session        口令登录（HttpOnly cookie 会话）
+  3. /api/db/*           SQLite 数据接口（tasks/students/rosters/answer_keys，schema 同云四表）
+  4. /api/files          多文件上传（multipart 手写解析，Py3.13 无 cgi）+ 取图
+  5. /api/llm/*          OpenAI 兼容 LLM 代理（SSE 流式转发，Key 只在服务端环境变量）
+
+运行：
+  GRADER_PASSWORD=你的口令 python server/app.py            # 默认 0.0.0.0:8731
+  GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... python server/app.py
+  PORT=3000 python server/app.py                            # sites 沙箱部署时由平台注入 PORT
+
+环境变量：
+  GRADER_PASSWORD  登录口令（缺省 local-grading，启动会告警；生产必须设置）
+  OPENAI_BASE      OpenAI 兼容端点（缺省 https://api.openai.com/v1）
+  OPENAI_API_KEY   LLM Key（缺省空 → /api/llm/models 返回空列表，判分不可用）
+  OPENAI_MODEL     模型 ID（缺省 gpt-4o-mini）
+  HOST/PORT        监听地址/端口（缺省 0.0.0.0:8731）
+"""
+import http.server
+import json
+import os
+import re
+import sqlite3
+import threading
+import urllib.parse
+import uuid
+from datetime import datetime
+from http.client import HTTPSConnection, HTTPConnection
+
+APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # physics-grader-web/
+DATA_DIR = os.environ.get('GRADER_DATA_DIR', os.path.join(APP_ROOT, 'data'))
+FILES_DIR = os.path.join(DATA_DIR, 'files')
+DB_PATH = os.path.join(DATA_DIR, 'app.db')
+
+HOST = os.environ.get('HOST', '0.0.0.0')
+PORT = int(os.environ.get('PORT', '8731'))
+GRADER_PASSWORD = os.environ.get('GRADER_PASSWORD', 'local-grading')
+OPENAI_BASE = os.environ.get('OPENAI_BASE', 'https://api.openai.com/v1').rstrip('/')
+OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
+OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini')
+
+SESSION_COOKIE = 'grader_session'
+_sessions = set()            # 内存会话集合（单进程够用；重启需重新登录）
+_sessions_lock = threading.Lock()
+
+CONTENT_TYPES = {
+    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.svg': 'image/svg+xml', '.md': 'text/plain; charset=utf-8',
+}
+SAFE_PATH_RE = re.compile(r'^[A-Za-z0-9_\-/\.]+$')
+IMAGE_EXT_RE = re.compile(r'\.(png|jpe?g)$', re.IGNORECASE)
+
+
+# ---------------- 存储 ----------------
+def init_storage():
+    os.makedirs(FILES_DIR, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.executescript("""
+CREATE TABLE IF NOT EXISTS tasks (
+  task_id TEXT PRIMARY KEY, owner_id TEXT DEFAULT 'local',
+  class_name TEXT, class_key TEXT, hw_count INTEGER,
+  created_at TEXT, status TEXT DEFAULT 'uploaded',
+  standard_answer_images TEXT DEFAULT '[]', student_count INTEGER DEFAULT 0,
+  results TEXT, class_summary TEXT, graded_at TEXT,
+  answer_key_id TEXT, duplicate_of TEXT, progress TEXT, grading_concurrency INTEGER DEFAULT 3
+);
+CREATE TABLE IF NOT EXISTS students (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id TEXT DEFAULT 'local',
+  task_id TEXT, idx INTEGER, name TEXT, name_source TEXT, name_confidence TEXT,
+  name_image_path TEXT, homework_image_paths TEXT DEFAULT '[]',
+  grading_status TEXT DEFAULT 'pending', grading_result TEXT,
+  score REAL, total_score REAL, summary TEXT, duplicate_of INTEGER,
+  grading_started_at TEXT, retry_count INTEGER DEFAULT 0, error_summary TEXT, graded_at TEXT,
+  created_at TEXT, UNIQUE(task_id, idx)
+);
+CREATE TABLE IF NOT EXISTS rosters (
+  class_key TEXT, owner_id TEXT DEFAULT 'local', names TEXT DEFAULT '[]', updated_at TEXT,
+  PRIMARY KEY (class_key, owner_id)
+);
+CREATE TABLE IF NOT EXISTS answer_keys (
+  key_id TEXT PRIMARY KEY, owner_id TEXT DEFAULT 'local',
+  title TEXT, total_score REAL, structure TEXT DEFAULT '[]', answers TEXT DEFAULT '[]',
+  grading_rules TEXT, fingerprint TEXT, created_at TEXT
+);
+""")
+    conn.commit()
+    conn.close()
+
+
+def db():
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def jdump(obj):
+    return json.dumps(obj, ensure_ascii=False)
+
+
+def row_to_dict(row):
+    d = dict(row)
+    for k in ('standard_answer_images', 'homework_image_paths', 'results', 'class_summary', 'progress', 'names', 'structure', 'answers', 'grading_result'):
+        if k in d and isinstance(d[k], str):
+            try:
+                d[k] = json.loads(d[k])
+            except Exception:
+                pass
+    return d
+
+
+def safe_rel_path(p):
+    """文件相对路径清洗：拒绝对话穿越与绝对路径"""
+    p = (p or '').strip().replace('\\', '/')
+    if not p or p.startswith('/') or '..' in p.split('/'):
+        return None
+    if not SAFE_PATH_RE.match(p) or not IMAGE_EXT_RE.search(p):
+        return None
+    return p
+
+
+def parse_multipart(body, boundary):
+    """最小 multipart/form-data 解析（Py3.13 已无 cgi 模块）"""
+    parts = []
+    delim = b'--' + boundary
+    for seg in body.split(delim):
+        if not seg or seg in (b'--\r\n', b'--') or seg.startswith(b'--'):
+            continue
+        seg = seg.lstrip(b'\r\n')
+        head, sep, content = seg.partition(b'\r\n\r\n')
+        if not sep:
+            continue
+        if content.endswith(b'\r\n'):
+            content = content[:-2]
+        name = filename = None
+        for line in head.decode('utf-8', 'replace').split('\r\n'):
+            if 'Content-Disposition' in line and 'name=' in line:
+                m = re.search(r'name="([^"]*)"', line)
+                if m:
+                    name = m.group(1)
+                m2 = re.search(r'filename="([^"]*)"', line)
+                if m2:
+                    filename = m2.group(1)
+        parts.append((name, filename, content))
+    return parts
+
+
+# ---------------- HTTP 服务 ----------------
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    server_version = 'physics-grader-web/0.1.0'
+
+    def log_message(self, fmt, *args):
+        pass  # 保持安静；排障时改为 sys.stdout.write
+
+    # ---- 基础响应 ----
+    def _send_json(self, obj, code=200, extra_headers=None):
+        body = jdump(obj).encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_file(self, path):
+        try:
+            with open(path, 'rb') as f:
+                data = f.read()
+        except OSError:
+            self._send_json({'error': 'Not Found'}, 404)
+            return
+        ext = os.path.splitext(path)[1].lower()
+        self.send_response(200)
+        self.send_header('Content-Type', CONTENT_TYPES.get(ext, 'application/octet-stream'))
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_chunk(self, data):
+        self.wfile.write(b'%X\r\n' % len(data) + data + b'\r\n')
+        self.wfile.flush()
+
+    def _session_ok(self):
+        cookie = self.headers.get('Cookie') or ''
+        m = re.search(SESSION_COOKIE + r'=([A-Za-z0-9\-]+)', cookie)
+        if not m:
+            return False
+        with _sessions_lock:
+            return m.group(1) in _sessions
+
+    def _require_session(self):
+        if not self._session_ok():
+            self._send_json({'error': '未登录或会话已过期'}, 401)
+            return False
+        return True
+
+    def _read_body(self):
+        length = int(self.headers.get('Content-Length', 0) or 0)
+        return self.rfile.read(length) if length else b''
+
+    def _json_body(self):
+        try:
+            return json.loads(self._read_body().decode('utf-8'))
+        except Exception:
+            return None
+
+    # ---- 路由 ----
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path in ('/', '/index.html'):
+            self._send_file(os.path.join(APP_ROOT, 'index.html'))
+        elif path.startswith('/api/'):
+            self._route_api_get(path)
+        else:
+            self._serve_static(path)
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == '/api/session':
+            self._login()
+        elif path == '/api/files':
+            if not self._require_session():
+                return
+            self._upload_file()
+        elif path == '/api/llm/chat':
+            if not self._require_session():
+                return
+            self._llm_chat()
+        elif path == '/api/db/tasks':
+            if not self._require_session():
+                return
+            self._create_task()
+        elif re.match(r'^/api/db/tasks/[^/]+/students$', path):
+            if not self._require_session():
+                return
+            self._add_students(path)
+        else:
+            self._send_json({'error': 'Not Found'}, 404)
+
+    def do_PATCH(self):
+        path = urllib.parse.urlparse(self.path).path
+        if not self._require_session():
+            return
+        m = re.match(r'^/api/db/tasks/([^/]+)$', path)
+        if m:
+            return self._update_task(urllib.parse.unquote(m.group(1)))
+        m = re.match(r'^/api/db/tasks/([^/]+)/students/(\d+)$', path)
+        if m:
+            return self._update_student(urllib.parse.unquote(m.group(1)), int(m.group(2)))
+        self._send_json({'error': 'Not Found'}, 404)
+
+    def do_PUT(self):
+        path = urllib.parse.urlparse(self.path).path
+        if not self._require_session():
+            return
+        m = re.match(r'^/api/db/rosters/(.+)$', path)
+        if m:
+            return self._save_roster(urllib.parse.unquote(m.group(1)))
+        self._send_json({'error': 'Not Found'}, 404)
+
+    def do_DELETE(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == '/api/session':
+            cookie = self.headers.get('Cookie') or ''
+            m = re.search(SESSION_COOKIE + r'=([A-Za-z0-9\-]+)', cookie)
+            if m:
+                with _sessions_lock:
+                    _sessions.discard(m.group(1))
+            self.send_response(204)
+            self.send_header('Set-Cookie', SESSION_COOKIE + '=; HttpOnly; Path=/; Max-Age=0')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        self._send_json({'error': 'Not Found'}, 404)
+
+    def _route_api_get(self, path):
+        if path == '/api/session':
+            return self._send_json({'signedIn': self._session_ok()})
+        if not self._require_session():
+            return
+        if path == '/api/db/tasks':
+            return self._list_tasks()
+        if path == '/api/llm/models':
+            models = []
+            if OPENAI_API_KEY:
+                models.append({'id': OPENAI_MODEL, 'name': '本地模型（OpenAI 兼容）', 'supportsImages': True})
+            return self._send_json({'models': models})
+        m = re.match(r'^/api/db/tasks/([^/]+)$', path)
+        if m:
+            return self._get_task(urllib.parse.unquote(m.group(1)))
+        m = re.match(r'^/api/db/tasks/([^/]+)/students$', path)
+        if m:
+            return self._list_students(urllib.parse.unquote(m.group(1)))
+        m = re.match(r'^/api/db/rosters/(.+)$', path)
+        if m:
+            return self._get_roster(urllib.parse.unquote(m.group(1)))
+        m = re.match(r'^/api/files/(.+)$', path)
+        if m:
+            rel = urllib.parse.unquote(m.group(1))
+            if not safe_rel_path(rel):
+                return self._send_json({'error': '非法路径'}, 400)
+            fp = os.path.join(FILES_DIR, rel)
+            if not os.path.isfile(fp):
+                return self._send_json({'error': '文件不存在'}, 404)
+            return self._send_file(fp)
+        self._send_json({'error': 'Not Found'}, 404)
+
+    def _serve_static(self, path):
+        rel = path.lstrip('/')
+        if not rel or not SAFE_PATH_RE.match(rel):
+            return self._send_json({'error': 'Not Found'}, 404)
+        fp = os.path.normpath(os.path.join(APP_ROOT, rel))
+        if not fp.startswith(APP_ROOT) or not os.path.isfile(fp):
+            return self._send_json({'error': 'Not Found'}, 404)
+        # 仅放行应用自身资源目录（config/adapters/grader/根级单文件）
+        top = rel.split('/')[0]
+        if top not in ('config', 'adapters', 'grader') and '/' in rel:
+            return self._send_json({'error': 'Not Found'}, 404)
+        self._send_file(fp)
+
+    # ---- 会话 ----
+    def _login(self):
+        body = self._json_body() or {}
+        if body.get('password') != GRADER_PASSWORD:
+            return self._send_json({'error': '口令错误'}, 401)
+        token = uuid.uuid4().hex
+        with _sessions_lock:
+            _sessions.add(token)
+        self._send_json(
+            {'signedIn': True},
+            200,
+            {'Set-Cookie': SESSION_COOKIE + '=' + token + '; HttpOnly; Path=/; SameSite=Strict'},
+        )
+
+    # ---- Db: tasks ----
+    def _list_tasks(self):
+        conn = db()
+        rows = conn.execute('SELECT * FROM tasks ORDER BY created_at DESC').fetchall()
+        conn.close()
+        self._send_json([row_to_dict(r) for r in rows])
+
+    def _create_task(self):
+        body = self._json_body()
+        if not body or not body.get('task_id') or not body.get('class_name'):
+            return self._send_json({'error': '缺少 task_id 或 class_name'}, 400)
+        body.setdefault('status', 'uploaded')
+        body.setdefault('created_at', datetime.now().isoformat(timespec='seconds'))
+        body.setdefault('grading_concurrency', 3)
+        conn = db()
+        try:
+            conn.execute(
+                'INSERT INTO tasks (task_id, class_name, class_key, hw_count, created_at, status,'
+                ' standard_answer_images, student_count, grading_concurrency)'
+                ' VALUES (?,?,?,?,?,?,?,?,?)',
+                (
+                    body['task_id'], body['class_name'], body.get('class_key'),
+                    body.get('hw_count'), body['created_at'], body['status'],
+                    jdump(body.get('standard_answer_images') or []),
+                    body.get('student_count') or 0, body['grading_concurrency'],
+                ),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.close()
+            return self._send_json({'error': '任务已存在（同班同次请归并）'}, 409)
+        row = conn.execute('SELECT * FROM tasks WHERE task_id=?', (body['task_id'],)).fetchone()
+        conn.close()
+        self._send_json(row_to_dict(row), 201)
+
+    def _get_task(self, task_id):
+        conn = db()
+        row = conn.execute('SELECT * FROM tasks WHERE task_id=?', (task_id,)).fetchone()
+        conn.close()
+        if not row:
+            return self._send_json({'error': '任务不存在'}, 404)
+        self._send_json(row_to_dict(row))
+
+    def _update_task(self, task_id):
+        patch = self._json_body()
+        if not patch:
+            return self._send_json({'error': '空更新'}, 400)
+        allowed = {'status', 'results', 'class_summary', 'graded_at', 'progress', 'student_count',
+                   'answer_key_id', 'duplicate_of', 'grading_concurrency'}
+        sets, vals = [], []
+        for k, v in patch.items():
+            if k not in allowed:
+                continue
+            sets.append(k + '=?')
+            vals.append(jdump(v) if isinstance(v, (dict, list)) else v)
+        if not sets:
+            return self._send_json({'error': '无可更新字段'}, 400)
+        vals.append(task_id)
+        conn = db()
+        cur = conn.execute('UPDATE tasks SET ' + ','.join(sets) + ' WHERE task_id=?', vals)
+        conn.commit()
+        row = conn.execute('SELECT * FROM tasks WHERE task_id=?', (task_id,)).fetchone()
+        conn.close()
+        if cur.rowcount == 0 or not row:
+            return self._send_json({'error': '任务不存在'}, 404)
+        self._send_json(row_to_dict(row))
+
+    # ---- Db: students ----
+    def _add_students(self, path):
+        m = re.match(r'^/api/db/tasks/([^/]+)/students$', path)
+        task_id = urllib.parse.unquote(m.group(1))
+        body = self._json_body() or {}
+        students = body.get('students') or []
+        if not students:
+            return self._send_json({'error': 'students 为空'}, 400)
+        conn = db()
+        out = []
+        for s in students:
+            cur = conn.execute(
+                'INSERT INTO students (task_id, idx, name, name_source, name_confidence,'
+                ' name_image_path, homework_image_paths, grading_status, created_at)'
+                ' VALUES (?,?,?,?,?,?,?,?,?)',
+                (
+                    task_id, s.get('idx'), s.get('name'), s.get('name_source'),
+                    s.get('name_confidence'), s.get('name_image_path'),
+                    jdump(s.get('homework_image_paths') or []),
+                    s.get('grading_status') or 'pending',
+                    datetime.now().isoformat(timespec='seconds'),
+                ),
+            )
+            out.append({'id': cur.lastrowid, 'idx': s.get('idx'), 'name': s.get('name')})
+        conn.execute('UPDATE tasks SET student_count=? WHERE task_id=?',
+                     (len(students), task_id))
+        conn.commit()
+        conn.close()
+        self._send_json(out, 201)
+
+    def _list_students(self, task_id):
+        conn = db()
+        rows = conn.execute('SELECT * FROM students WHERE task_id=? ORDER BY idx', (task_id,)).fetchall()
+        conn.close()
+        self._send_json([row_to_dict(r) for r in rows])
+
+    def _update_student(self, task_id, idx):
+        patch = self._json_body()
+        if not patch:
+            return self._send_json({'error': '空更新'}, 400)
+        allowed = {'name', 'name_confidence', 'grading_status', 'grading_result', 'score',
+                   'total_score', 'summary', 'duplicate_of', 'grading_started_at', 'retry_count',
+                   'error_summary', 'graded_at'}
+        sets, vals = [], []
+        for k, v in patch.items():
+            if k not in allowed:
+                continue
+            sets.append(k + '=?')
+            vals.append(jdump(v) if isinstance(v, (dict, list)) else v)
+        if not sets:
+            return self._send_json({'error': '无可更新字段'}, 400)
+        vals.extend([task_id, idx])
+        conn = db()
+        cur = conn.execute('UPDATE students SET ' + ','.join(sets) + ' WHERE task_id=? AND idx=?', vals)
+        conn.commit()
+        row = conn.execute('SELECT * FROM students WHERE task_id=? AND idx=?', (task_id, idx)).fetchone()
+        conn.close()
+        if cur.rowcount == 0 or not row:
+            return self._send_json({'error': '学生不存在'}, 404)
+        self._send_json(row_to_dict(row))
+
+    # ---- Db: rosters ----
+    def _get_roster(self, class_key):
+        conn = db()
+        row = conn.execute('SELECT names FROM rosters WHERE class_key=? AND owner_id=?', (class_key, 'local')).fetchone()
+        conn.close()
+        names = json.loads(row['names']) if row else []
+        self._send_json({'names': names})
+
+    def _save_roster(self, class_key):
+        body = self._json_body() or {}
+        names = body.get('names') or []
+        conn = db()
+        conn.execute(
+            'INSERT INTO rosters (class_key, owner_id, names, updated_at) VALUES (?,?,?,?)'
+            ' ON CONFLICT(class_key, owner_id) DO UPDATE SET names=excluded.names, updated_at=excluded.updated_at',
+            (class_key, 'local', jdump(names), datetime.now().isoformat(timespec='seconds')),
+        )
+        conn.commit()
+        conn.close()
+        self._send_json({'names': names})
+
+    # ---- 文件上传 ----
+    def _upload_file(self):
+        ctype = self.headers.get('Content-Type', '')
+        m = re.match(r'multipart/form-data;\s*boundary=(.+)', ctype)
+        if not m:
+            return self._send_json({'error': '需要 multipart/form-data'}, 400)
+        body = self._read_body()
+        if len(body) > 30 * 1024 * 1024:
+            return self._send_json({'error': '文件过大（>30MB）'}, 413)
+        rel = None
+        content = None
+        for name, filename, data in parse_multipart(body, m.group(1).encode()):
+            if name == 'path':
+                rel = data.decode('utf-8', 'replace')
+            elif name == 'file':
+                content = data
+        rel = safe_rel_path(rel)
+        if not rel or content is None:
+            return self._send_json({'error': '缺少 path 或 file，或路径不合法'}, 400)
+        fp = os.path.join(FILES_DIR, rel)
+        os.makedirs(os.path.dirname(fp), exist_ok=True)
+        with open(fp, 'wb') as f:
+            f.write(content)
+        self._send_json({'path': rel, 'bytes': len(content)}, 201)
+
+    # ---- LLM 代理（SSE 流式转发）----
+    def _llm_chat(self):
+        if not OPENAI_API_KEY:
+            return self._send_json({'error': '未配置 OPENAI_API_KEY，判分不可用'}, 400)
+        body = self._json_body() or {}
+        payload = {
+            'model': body.get('model') or OPENAI_MODEL,
+            'messages': body.get('messages') or [],
+            'stream': True,
+        }
+        if body.get('response_format'):
+            payload['response_format'] = body['response_format']
+        parsed = urllib.parse.urlparse(OPENAI_BASE)
+        conn_cls = HTTPSConnection if parsed.scheme == 'https' else HTTPConnection
+        conn = conn_cls(parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80), timeout=180)
+        upstream_path = (parsed.path or '') + '/chat/completions'
+        try:
+            conn.request('POST', upstream_path, body=json.dumps(payload).encode('utf-8'), headers={
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + OPENAI_API_KEY,
+                'Accept': 'text/event-stream',
+            })
+            resp = conn.getresponse()
+        except Exception as e:
+            conn.close()
+            return self._send_json({'error': 'LLM 上游连接失败: %s' % e}, 502)
+        if resp.status != 200:
+            detail = resp.read(512).decode('utf-8', 'replace')
+            conn.close()
+            return self._send_json({'error': 'LLM 上游返回 %s: %s' % (resp.status, detail)}, 502)
+
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('Transfer-Encoding', 'chunked')
+        self.end_headers()
+        try:
+            while True:
+                line = resp.readline()
+                if not line:
+                    break
+                if line.strip():
+                    self._send_chunk(line if line.endswith(b'\n') else line + b'\n')
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # 客户端断开
+        finally:
+            try:
+                self._send_chunk(b'')  # 终止块 0\r\n\r\n
+            except Exception:
+                pass
+            conn.close()
+
+
+def main():
+    init_storage()
+    if GRADER_PASSWORD == 'local-grading':
+        print('[警告] 正在使用默认口令 local-grading，生产环境请设置环境变量 GRADER_PASSWORD')
+    if not OPENAI_API_KEY:
+        print('[提示] 未配置 OPENAI_API_KEY：上传/任务可用，AI 判分不可用（/api/llm/models 为空）')
+    print('[提示] LLM 端点: %s  模型: %s' % (OPENAI_BASE, OPENAI_MODEL))
+    http.server.ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+
+
+if __name__ == '__main__':
+    main()
