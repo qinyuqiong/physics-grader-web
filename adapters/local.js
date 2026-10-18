@@ -1,0 +1,115 @@
+/**
+ * adapters/local.js — 自部署模式适配器（同源 Python 服务 server/app.py）
+ *
+ * 与 cloud.js 同一套接口契约；Db/Storage/Auth 走 /api/*，LLM 走 /api/llm/chat（SSE 流式转发，
+ * Key 由服务端环境变量持有，严禁入前端）。
+ */
+window.LocalAdapters = function () {
+  const base = (window.APP_CONFIG && window.APP_CONFIG.selfhost && window.APP_CONFIG.selfhost.apiBase) || ''
+
+  async function api(path, opts) {
+    const res = await fetch(base + path, Object.assign({ credentials: 'include' }, opts))
+    if (!res.ok) {
+      let msg = '请求失败 (' + res.status + ')'
+      try { const j = await res.json(); if (j && j.error) msg = j.error } catch (e) { /* ignore */ }
+      throw new Error(msg)
+    }
+    return res
+  }
+  async function apiJson(path, opts) {
+    const res = await api(path, opts)
+    return res.json()
+  }
+
+  /* ---------------- Auth ---------------- */
+  const auth = {
+    mode: 'selfhost',
+    async getSession() {
+      const j = await apiJson('/api/session')
+      return j.signedIn ? { user: { id: 'local', name: '本地教师' } } : null
+    },
+    async signInWithPassword(password) {
+      const j = await apiJson('/api/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      })
+      if (!j.signedIn) throw new Error(j.error || '口令错误')
+      return { user: { id: 'local', name: '本地教师' } }
+    },
+    async restoreAuth() { return auth.getSession() },
+    async signOut() { await apiJson('/api/session', { method: 'DELETE' }) },
+    onAuthStateChange() { return () => {} },
+  }
+
+  /* ---------------- Db ---------------- */
+  const db = {
+    mode: 'selfhost',
+    async listTasks() { return apiJson('/api/db/tasks') },
+    async getTask(taskId) { return apiJson('/api/db/tasks/' + encodeURIComponent(taskId)) },
+    async createTask(task) { return apiJson('/api/db/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(task) }) },
+    async updateTask(taskId, patch) { return apiJson('/api/db/tasks/' + encodeURIComponent(taskId), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }) },
+    async addStudents(taskId, students) { return apiJson('/api/db/tasks/' + encodeURIComponent(taskId) + '/students', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ students }) }) },
+    async listStudents(taskId) { return apiJson('/api/db/tasks/' + encodeURIComponent(taskId) + '/students') },
+    async updateStudent(taskId, idx, patch) { return apiJson('/api/db/tasks/' + encodeURIComponent(taskId) + '/students/' + idx, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }) },
+    async getRoster(classKey) { const j = await apiJson('/api/db/rosters/' + encodeURIComponent(classKey)); return j.names || [] },
+    async saveRosterNames(classKey, names) { const j = await apiJson('/api/db/rosters/' + encodeURIComponent(classKey), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ names }) }); return j.names || [] },
+  }
+
+  /* ---------------- Storage ---------------- */
+  const storage = {
+    mode: 'selfhost',
+    async uploadImage(relPath, file) {
+      const fd = new FormData()
+      fd.append('path', relPath)
+      fd.append('file', file, file.name || 'image.jpg')
+      const j = await apiJson('/api/files', { method: 'POST', body: fd })
+      return { path: j.path }
+    },
+    imageUrl(path) { return base + '/api/files/' + path },
+  }
+
+  /* ---------------- LLM ---------------- */
+  const llm = {
+    mode: 'selfhost',
+    async listModels() {
+      const j = await apiJson('/api/llm/models')
+      return j.models || []
+    },
+    async chatStream({ model, messages, responseFormat }, onDelta) {
+      const res = await api('/api/llm/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, messages, response_format: responseFormat, stream: true }),
+      })
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let full = ''
+      let buf = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        let nl
+        while ((nl = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, nl).trim()
+          buf = buf.slice(nl + 1)
+          if (!line.startsWith('data:')) continue
+          const payload = line.slice(5).trim()
+          if (payload === '[DONE]') continue
+          try {
+            const j = JSON.parse(payload)
+            const delta = j.choices && j.choices[0] && j.choices[0].delta
+            if (delta && delta.content) {
+              full += delta.content
+              if (onDelta) onDelta(delta.content)
+            }
+          } catch (e) { /* 半行容错 */ }
+        }
+      }
+      return full
+    },
+  }
+
+  return { auth, db, storage, llm }
+}

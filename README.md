@@ -13,16 +13,19 @@
 - **自部署模式**：同一前端 + 单端口 Python 服务（`server/`，标准库路线），Db=SQLite/JSON、Storage=本地目录、Auth=口令 cookie、Llm=`/api/llm` 代理持自备 Key（OpenAI 兼容流式）。判分 worker 为同一份代码，仅切换适配器。
 - 切换方式：`config.js` 单文件 `MODE = 'cloud' | 'selfhost'` + 对应 endpoint/key。
 
-## 目录规划（P0 填充，暂为空）
+## 目录规划（P0 已填充）
 
 | 路径 | 用途 |
 | --- | --- |
-| `index.html` | 单页应用入口（无构建） |
-| `config.js` | 模式开关 + 各适配器配置（`config/publicConfig.js` 为激活后真值，已 ignore） |
-| `adapters/` | Db / Storage / Auth / Llm 四接口 × 两模式实现 |
-| `grader/` | 判分 worker（并发池/队列/断点续判）+ Prompt 口径模板 |
-| `server/` | 自部署模式 Python 单端口服务（读 `PORT`、绑 `0.0.0.0`） |
-| `docs/` | 工程文档（spike 结论、部署记录等） |
+| `index.html` | 单页应用入口（无构建，含登录/上传向导/任务列表/任务详情四视图） |
+| `app.js` | 应用逻辑：向导、压缩旋转、并行上传、任务管线、详情渲染 |
+| `config.js` | 模式开关 + 各适配器配置（`MODE = 'cloud' \| 'selfhost'`） |
+| `config/publicConfig.js` | 云模式真值（endpoint/publishableKey 等，已 ignore；模板见 `publicConfig.example.js`） |
+| `adapters/` | `index.js` 惰性入口 + `cloud.js`（SDK 直连）+ `local.js`（fetch 本地服务） |
+| `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径，回归 grade_results.py）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判，P1 接入 UI） |
+| `server/` | 自部署模式 Python 单端口服务（stdlib 零依赖） |
+| `tests/` | `run_all.js`（node 纯逻辑单测）+ `smoke_server.py`（服务端到端冒烟） |
+| `docs/` | 工程文档（spike 结论、部署记录等，P0 后补） |
 
 ## Git 约定
 
@@ -51,4 +54,31 @@ feat(grader): 判分 worker 并发池与断点续判
 
 ## 运行与部署
 
-待 P0 补充（本地运行方式、sites 发布参数：复用云服务 applicationId、静态站 `entryHtml`）。
+**自部署模式（默认，本地/局域网/学校服务器）**：
+
+```bash
+cd physics-grader-web
+GRADER_PASSWORD=你的口令 python server/app.py        # 默认 0.0.0.0:8731
+# 带 LLM（判分用，P1 接入）：
+GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... python server/app.py
+```
+
+浏览器打开 `http://<服务器IP>:8731`（手机与电脑同一界面；上传走客户端压缩+并行直传）。
+
+**云模式（发布后）**：`config.js` 改 `MODE='cloud'`，确保 `config/publicConfig.js` 为激活真值；
+上线用 sites 发布并复用云 applicationId（Origin 精确匹配，否则云登录失效）。
+
+## 测试
+
+```bash
+node tests/run_all.js          # 纯逻辑单测（当前 32 项：统计口径/校验/并发池/重试/续判）
+python tests/smoke_server.py   # 服务端到端冒烟（当前 20 项：会话/任务/上传/名册/进度/401）
+```
+
+两条命令预期全绿、退出码 0；统计口径回归基线为 `.workbuddy/skills/grading-dir-grader/scripts/grade_results.py`。
+
+## 当前状态
+
+- P0 已完成（tag `v0.1.0`）：云服务激活 + 四表 RLS、适配层、自部署服务、M1 上传向导、纯逻辑单测 + 冒烟。
+- P1 下一步：M3 闸门前置、M4 判分 UI 接入（grader/worker.js 已就绪）、M5 复核、M2 缺交弹窗、进度条实时化。
+- 已知边界：云模式登录/判分需发布后 HTTPS 域名验证（平台 Origin 限制，非缺陷）；判分中页面需保持打开（断点续判兜底）。
