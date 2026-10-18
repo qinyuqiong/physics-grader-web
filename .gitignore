@@ -1,0 +1,29 @@
+# —— 密钥与环境（LLM Key、云配置，严禁入库）——
+.env
+.env.*
+*.local
+config/publicConfig.js
+
+# —— 数据与隐私（学生照片/成绩/名册/本地库）——
+data/
+grading_data/
+*.sqlite
+*.sqlite3
+*.db
+
+# —— 临时媒体（读图裁剪/旋转试验）——
+_*.png
+_*.jpg
+_*.jpeg
+_tmp*/
+
+# —— 依赖与构建 ——
+node_modules/
+__pycache__/
+*.pyc
+
+# —— 系统杂物 ——
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
