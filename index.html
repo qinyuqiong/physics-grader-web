@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>物理作业批改 · Web 工作台</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;background:#f5f6f8;color:#1f2328;font-size:14px;line-height:1.6}
+header{background:#fff;border-bottom:1px solid #e5e7eb;padding:10px 20px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:20}
+header h1{font-size:17px}
+.badge{border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
+.badge.cloud{background:#e7f6ec;color:#15803d}
+.badge.selfhost{background:#fef3c7;color:#b45309}
+header .sp{flex:1}
+header button{font-size:12px}
+main{max-width:1080px;margin:0 auto;padding:20px}
+button{font-family:inherit;cursor:pointer}
+.btn{border:1px solid #d1d5db;background:#fff;border-radius:8px;padding:8px 16px;font-size:13px}
+.btn:hover{background:#f3f4f6}
+.btn-primary{background:#2563eb;border-color:#2563eb;color:#fff}
+.btn-primary:hover{background:#1d4ed8}
+.btn-primary:disabled{background:#93c5fd;border-color:#93c5fd;cursor:not-allowed}
+.btn-bad{background:#dc2626;border-color:#dc2626;color:#fff}
+.btn-sm{padding:4px 10px;font-size:12px}
+input[type=text],input[type=password],input[type=tel],input[type=number]{border:1px solid #d1d5db;border-radius:8px;padding:8px 12px;font-size:14px;font-family:inherit;width:100%;max-width:320px}
+label{display:block;font-size:13px;font-weight:600;color:#374151;margin:14px 0 6px}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:18px;margin:14px 0;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+.hidden{display:none!important}
+.muted{color:#636b74;font-size:12.5px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+/* stepper */
+.stepper{display:flex;gap:8px;margin:6px 0 18px;flex-wrap:wrap}
+.step{flex:1;min-width:140px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;font-size:12.5px;color:#636b74}
+.step b{display:block;font-size:13px;color:#1f2328}
+.step.active{border-color:#2563eb;background:#eff6ff;color:#1d4ed8}
+.step.done{border-color:#86efac;background:#f0fdf4;color:#15803d}
+.step.done b{color:#15803d}
+/* thumbs */
+.thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.thumb{position:relative;width:110px;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff}
+.thumb img{width:100%;height:82px;object-fit:cover;display:block}
+.thumb .t{font-size:11px;color:#636b74;padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thumb .x{position:absolute;top:2px;right:2px;width:20px;height:20px;border:none;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:12px;line-height:20px;padding:0}
+.thumb .rot{position:absolute;left:2px;bottom:26px;font-size:10px;padding:1px 6px;border-radius:4px;border:none;background:rgba(37,99,235,.9);color:#fff}
+.thumb .warn{position:absolute;left:2px;top:2px;font-size:10px;padding:1px 6px;border-radius:4px;background:#fef3c7;color:#b45309;border:1px solid #f0d9b5}
+.drop{border:2px dashed #cbd5e1;border-radius:10px;padding:22px;text-align:center;color:#636b74;background:#fafbfc;margin-top:6px}
+.drop.over{border-color:#2563eb;background:#eff6ff}
+/* progress */
+.pbar{height:8px;background:#e5e7eb;border-radius:99px;overflow:hidden}
+.pbar>i{display:block;height:100%;background:#2563eb;border-radius:99px;transition:width .2s}
+.stagebar{display:flex;gap:4px;margin:10px 0}
+.stagebar span{flex:1;text-align:center;font-size:11px;padding:4px 2px;border-radius:6px;background:#f1f5f9;color:#64748b;border:1px solid #e2e8f0}
+.stagebar span.on{background:#fde68a;border-color:#f59e0b;color:#92400e;font-weight:700}
+.stagebar span.done{background:#dcfce7;border-color:#86efac;color:#15803d}
+/* table */
+table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
+.tb th,.tb td{border:1px solid #e5e7eb;padding:7px 10px;text-align:left}
+.tb th{background:#f0f3f8;font-weight:600}
+.tb tr:nth-child(even) td{background:#fafbfc}
+.st{display:inline-block;border-radius:4px;padding:0 7px;font-size:11.5px;font-weight:600}
+.st.uploaded{background:#e0e7ff;color:#4338ca}.st.grading{background:#fde68a;color:#92400e}
+.st.graded{background:#dcfce7;color:#15803d}.st.review{background:#f3e8ff;color:#7e22ce}
+.st.matching_failed{background:#fee2e2;color:#b91c1c}
+/* toast / modal */
+#toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%);background:#1f2328;color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:80vw}
+#toast.show{opacity:.95}
+#modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:40}
+#modal .box{background:#fff;border-radius:12px;padding:20px;max-width:520px;width:92%;max-height:80vh;overflow:auto}
+#modal .box h3{font-size:16px;margin-bottom:10px}
+#modal .actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+.imgs{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.imgs img{width:96px;height:72px;object-fit:cover;border:1px solid #e5e7eb;border-radius:6px}
+.stu{border:1px solid #e5e7eb;border-radius:10px;padding:12px 14px;margin:10px 0;background:#fff}
+.stu h5{font-size:13.5px;margin-bottom:6px}
+.imgbox{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.imgbox figure{width:110px}
+.imgbox img{width:110px;height:84px;object-fit:cover;border:1px solid #e5e7eb;border-radius:6px;display:block}
+.imgbox figcaption{font-size:11px;color:#636b74;margin-top:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>物理作业批改</h1>
+  <span id="modeBadge" class="badge selfhost hidden">自部署</span>
+  <span class="sp"></span>
+  <span id="userLabel" class="muted hidden"></span>
+  <button id="btnLogout" class="btn btn-sm hidden">退出登录</button>
+</header>
+
+<main>
+  <!-- 登录 -->
+  <section id="view-login" class="card">
+    <h3>登录</h3>
+    <div id="loginCloud" class="hidden">
+      <p class="muted">云模式：使用手机短信验证码或 WorkBuddy 账号登录（OAuth 需在已发布的 HTTPS 域名下完成）。</p>
+      <label>手机号</label>
+      <div class="row">
+        <input type="tel" id="phone" placeholder="11 位手机号" maxlength="11" style="max-width:200px">
+        <button id="btnSendCode" class="btn" type="button">获取验证码</button>
+      </div>
+      <p id="phoneErr" class="muted hidden" style="color:#b91c1c"></p>
+      <label>验证码</label>
+      <div class="row">
+        <input type="text" id="code" placeholder="6 位验证码" maxlength="6" style="max-width:200px">
+        <button id="btnVerify" class="btn btn-primary" type="button">登录</button>
+      </div>
+      <label>或</label>
+      <button id="btnWbLogin" class="btn" type="button">使用 WorkBuddy 登录</button>
+    </div>
+    <div id="loginLocal" class="hidden">
+      <p class="muted">自部署模式：输入服务端口令登录（环境变量 <code>GRADER_PASSWORD</code>）。</p>
+      <label>口令</label>
+      <div class="row">
+        <input type="password" id="password" placeholder="登录口令" style="max-width:240px">
+        <button id="btnPwdLogin" class="btn btn-primary" type="button">登录</button>
+      </div>
+    </div>
+    <p id="loginErr" class="muted hidden" style="color:#b91c1c;margin-top:10px"></p>
+  </section>
+
+  <!-- 上传向导 -->
+  <section id="view-upload" class="hidden">
+    <div class="stepper">
+      <div class="step active" data-step="1"><b>① 班级信息</b>班级与作业次数</div>
+      <div class="step" data-step="2"><b>② 标准答案</b>上传答案图</div>
+      <div class="step" data-step="3"><b>③ 学生作业</b>逐位上传</div>
+      <div class="step" data-step="4"><b>④ 生成任务</b>确认并提交</div>
+    </div>
+
+    <div id="wiz1" class="card">
+      <label>班级名称</label>
+      <input type="text" id="className" placeholder="如 9年级2班">
+      <label>作业次数</label>
+      <input type="number" id="hwCount" value="1" min="1" max="99" style="max-width:120px">
+      <p class="muted" style="margin-top:8px">同班同次重复上传将归并到同一任务，不会新建目录。</p>
+      <div class="row" style="margin-top:14px"><button class="btn btn-primary" id="toStep2">下一步 →</button></div>
+    </div>
+
+    <div id="wiz2" class="card hidden">
+      <label>标准答案图（可多张，按题序）</label>
+      <div class="drop" id="stdDrop">拖拽图片到这里，或点击选择<input type="file" id="stdFile" accept="image/*" multiple class="hidden"></div>
+      <div class="thumbs" id="stdThumbs"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" id="backStep1">← 上一步</button>
+        <button class="btn btn-primary" id="toStep3">下一步 →</button>
+      </div>
+    </div>
+
+    <div id="wiz3" class="card hidden">
+      <label>添加学生</label>
+      <div class="row">
+        <input type="text" id="stuName" placeholder="姓名（可留空，判分时识别）" style="max-width:220px">
+        <button class="btn" id="btnAddStu" type="button">＋ 添加</button>
+      </div>
+      <p class="muted" style="margin-top:6px">每位学生需上传姓名图与作业图（可多张）；未填姓名的按「待识别」处理。</p>
+      <div id="stuList"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" id="backStep2">← 上一步</button>
+        <button class="btn btn-primary" id="toStep4">下一步 →</button>
+      </div>
+    </div>
+
+    <div id="wiz4" class="card hidden">
+      <h4>确认并生成任务</h4>
+      <table class="tb" id="summaryTable"><tbody><tr><td class="muted">填写完成后这里显示汇总</td></tr></tbody></table>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" id="backStep3">← 上一步</button>
+        <button class="btn btn-primary" id="btnSubmit" type="button">生成任务并上传</button>
+      </div>
+      <div id="uploadProgress" class="hidden" style="margin-top:14px">
+        <div class="row"><span id="upLabel" class="muted">上传中…</span><span class="grow"></span><span id="upCount" class="muted"></span></div>
+        <div class="pbar" style="margin-top:6px"><i id="upBar" style="width:0%"></i></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 任务列表 -->
+  <section id="view-tasks" class="hidden">
+    <div class="row" style="margin-bottom:12px">
+      <h3 class="grow">任务列表</h3>
+      <button class="btn btn-primary" id="btnNewTask">＋ 新建批改任务</button>
+      <button class="btn" id="btnRefreshTasks">刷新</button>
+    </div>
+    <table class="tb"><thead><tr><th>任务</th><th>班级</th><th>次数</th><th>学生数</th><th>状态</th><th>创建时间</th></tr></thead>
+      <tbody id="taskRows"><tr><td colspan="6" class="muted">加载中…</td></tr></tbody></table>
+  </section>
+
+  <!-- 任务详情 -->
+  <section id="view-task" class="hidden">
+    <div class="row" style="margin-bottom:10px">
+      <button class="btn btn-sm" id="btnBackTasks">← 返回列表</button>
+      <h3 class="grow" id="taskTitle">任务详情</h3>
+      <span id="taskStatus" class="st uploaded"></span>
+    </div>
+    <div class="stagebar" id="taskStages">
+      <span data-stage="uploaded">已上传</span><span data-stage="matching">答案闸门</span>
+      <span data-stage="ready">就绪</span><span data-stage="grading">判分中</span>
+      <span data-stage="review">复核</span><span data-stage="graded">已出分</span>
+    </div>
+    <div class="card">
+      <h4>标准答案图</h4>
+      <div class="imgs" id="stdImgs"><span class="muted">加载中…</span></div>
+    </div>
+    <div class="card">
+      <h4>学生答卷</h4>
+      <div id="stuDetail"><span class="muted">加载中…</span></div>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+<div id="modal" class="hidden"><div class="box"><h3 id="modalTitle"></h3><div id="modalBody"></div>
+  <div class="actions"><button class="btn" id="modalCancel">取消</button><button class="btn btn-primary" id="modalOk">确认</button></div></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+<script src="config/publicConfig.js"></script><!-- selfhost 模式 404 无害 -->
+<script src="config.js"></script>
+<script src="adapters/index.js"></script>
+<script src="grader/format.js"></script>
+<script src="grader/stats.js"></script>
+<script src="grader/validate.js"></script>
+<script src="grader/prompt.js"></script>
+<script src="grader/worker.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

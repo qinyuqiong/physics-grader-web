@@ -1,0 +1,561 @@
+/**
+ * app.js — 物理作业批改 Web 工作台（P0：M1 上传与任务管理）
+ *
+ * 视图：登录 → 上传向导（4 步）→ 任务列表 → 任务详情
+ * 能力：客户端压缩（长边 1600/JPEG 0.85）+ 手动旋转 + 并行上传（并发 4）+
+ *       同班同次归并 + 名册自动并入 + 任务详情图片预览 + 进度阶段条骨架。
+ * 判分闭环（M3/M4/M5）为 P1，grader/worker.js 已就绪待接入。
+ */
+;(function () {
+  'use strict'
+
+  var $ = function (s) { return document.querySelector(s) }
+  var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)) }
+
+  var state = {
+    adapters: null,
+    mode: null,
+    user: null,
+    draft: { className: '', hwCount: 1, stdImages: [], students: [] },
+    tasks: [],
+    currentTask: null,
+    urlCache: {},
+  }
+  var seq = 0
+  var nextId = function () { return 'x' + (++seq) + '_' + Date.now().toString(36) }
+
+  /* ---------------- 基础 UI ---------------- */
+  var toastTimer = null
+  function toast(msg) {
+    var t = $('#toast')
+    t.textContent = msg
+    t.classList.add('show')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(function () { t.classList.remove('show') }, 2400)
+  }
+  function showErr(el, msg) {
+    var e = $(el)
+    if (!e) return
+    e.textContent = msg || ''
+    e.classList.toggle('hidden', !msg)
+  }
+  function showView(name) {
+    $$('main > section').forEach(function (s) { s.classList.add('hidden') })
+    var v = $('#view-' + name)
+    if (v) v.classList.remove('hidden')
+    window.scrollTo(0, 0)
+  }
+  function setHeader(user) {
+    $('#modeBadge').classList.remove('hidden')
+    $('#modeBadge').textContent = state.mode === 'cloud' ? '云模式' : '自部署'
+    $('#modeBadge').className = 'badge ' + (state.mode === 'cloud' ? 'cloud' : 'selfhost')
+    if (user) {
+      $('#userLabel').textContent = user.name || '已登录'
+      $('#userLabel').classList.remove('hidden')
+      $('#btnLogout').classList.remove('hidden')
+    } else {
+      $('#userLabel').classList.add('hidden')
+      $('#btnLogout').classList.add('hidden')
+    }
+  }
+
+  /* ---------------- 图片预处理（压缩+旋转） ---------------- */
+  function loadBitmap(file) {
+    if (window.createImageBitmap) return window.createImageBitmap(file)
+    return new Promise(function (resolve, reject) {
+      var img = new Image()
+      img.onload = function () { resolve(img) }
+      img.onerror = reject
+      img.src = URL.createObjectURL(file)
+    })
+  }
+  /** rotation: 0/90/180/270（顺时针） */
+  function prepareImage(file, rotation) {
+    var cfg = window.APP_CONFIG.upload
+    return loadBitmap(file).then(function (bmp) {
+      var w = bmp.width, h = bmp.height
+      var scale = Math.min(1, cfg.maxEdge / Math.max(w, h))
+      var dw = Math.max(1, Math.round(w * scale)), dh = Math.max(1, Math.round(h * scale))
+      var rot = ((rotation || 0) % 360 + 360) % 360
+      var canvas = document.createElement('canvas')
+      if (rot === 90 || rot === 270) { canvas.width = dh; canvas.height = dw } else { canvas.width = dw; canvas.height = dh }
+      var ctx = canvas.getContext('2d')
+      if (rot === 90) { ctx.translate(canvas.width, 0); ctx.rotate(Math.PI / 2) }
+      else if (rot === 180) { ctx.translate(canvas.width, canvas.height); ctx.rotate(Math.PI) }
+      else if (rot === 270) { ctx.translate(0, canvas.height); ctx.rotate(-Math.PI / 2) }
+      ctx.drawImage(bmp, 0, 0, dw, dh)
+      return new Promise(function (resolve) {
+        canvas.toBlob(function (blob) {
+          var name = (file.name || 'image').replace(/\.(png|jpe?g|heic|heif)$/i, '') + '.jpg'
+          resolve(new File([blob], name, { type: 'image/jpeg' }))
+        }, 'image/jpeg', cfg.quality)
+      })
+    })
+  }
+
+  /* ---------------- 并行池 ---------------- */
+  function runPool(items, concurrency, fn, onProgress) {
+    var i = 0, done = 0
+    var results = new Array(items.length)
+    function lane() {
+      if (i >= items.length) return Promise.resolve()
+      var k = i++
+      return Promise.resolve()
+        .then(function () { return fn(items[k], k) })
+        .then(function (v) { results[k] = { ok: true, value: v } })
+        .catch(function (e) { results[k] = { ok: false, error: e } })
+        .then(function () {
+          done++
+          if (onProgress) onProgress(done, items.length)
+          return lane()
+        })
+    }
+    var lanes = []
+    for (var n = 0; n < Math.min(concurrency, items.length); n++) lanes.push(lane())
+    return Promise.all(lanes).then(function () { return results })
+  }
+
+  /* ---------------- 缩略图 ---------------- */
+  function thumbHtml(item, label) {
+    var warn = item.natural && item.natural.w > item.natural.h ? '<span class="warn">横向？旋转</span>' : ''
+    return '<div class="thumb" data-id="' + item.id + '">' + warn +
+      '<img src="' + item.url + '" alt="">' +
+      '<button class="x" data-act="del" title="移除">×</button>' +
+      '<button class="rot" data-act="rot">旋转' + (item.rot ? ' ' + item.rot + '°' : '') + '</button>' +
+      '<div class="t">' + label + '</div></div>'
+  }
+  function bindThumbs(container, list, onChange) {
+    container.querySelectorAll('.thumb').forEach(function (el) {
+      var id = el.getAttribute('data-id')
+      el.querySelector('[data-act=del]').onclick = function () {
+        var idx = list.findIndex(function (x) { return x.id === id })
+        if (idx > -1) { if (list[idx].url) URL.revokeObjectURL(list[idx].url); list.splice(idx, 1); onChange() }
+      }
+      el.querySelector('[data-act=rot]').onclick = function () {
+        var it = list.find(function (x) { return x.id === id })
+        if (it) { it.rot = ((it.rot || 0) + 90) % 360; onChange() }
+      }
+    })
+  }
+  function readFiles(fileList, list, naturalFlag) {
+    Array.prototype.forEach.call(fileList, function (f) {
+      if (!/^image\//.test(f.type)) { toast('仅支持图片文件'); return }
+      var item = { id: nextId(), file: f, url: URL.createObjectURL(f), rot: 0 }
+      if (naturalFlag) {
+        var img = new Image()
+        img.onload = function () { item.natural = { w: img.naturalWidth, h: img.naturalHeight }; URL.revokeObjectURL(img.src) }
+        img.src = item.url
+      }
+      list.push(item)
+    })
+  }
+
+  /* ---------------- 向导 ---------------- */
+  function setStep(n) {
+    for (var i = 1; i <= 4; i++) {
+      $('#wiz' + i).classList.toggle('hidden', i !== n)
+      var st = document.querySelector('.step[data-step="' + i + '"]')
+      st.classList.toggle('active', i === n)
+      st.classList.toggle('done', i < n)
+    }
+  }
+  function bindDrop(dropEl, fileEl, onFiles) {
+    dropEl.onclick = function () { fileEl.click() }
+    ;['dragenter', 'dragover'].forEach(function (ev) {
+      dropEl.addEventListener(ev, function (e) { e.preventDefault(); dropEl.classList.add('over') })
+    })
+    ;['dragleave', 'drop'].forEach(function (ev) {
+      dropEl.addEventListener(ev, function (e) { e.preventDefault(); dropEl.classList.remove('over') })
+    })
+    dropEl.addEventListener('drop', function (e) {
+      if (e.dataTransfer && e.dataTransfer.files) onFiles(e.dataTransfer.files)
+    })
+    fileEl.onchange = function () { onFiles(fileEl.files); fileEl.value = '' }
+  }
+
+  function renderStd() {
+    var box = $('#stdThumbs')
+    box.innerHTML = state.draft.stdImages.map(function (it) {
+      return thumbHtml(it, '答案图')
+    }).join('')
+    bindThumbs(box, state.draft.stdImages, renderStd)
+  }
+
+  function renderStudents() {
+    var box = $('#stuList')
+    if (!state.draft.students.length) { box.innerHTML = '<p class="muted">尚未添加学生。</p>'; return }
+    box.innerHTML = state.draft.students.map(function (st, si) {
+      var namePart = st.nameImg
+        ? '<div class="thumb" data-id="' + st.nameImg.id + '" data-si="' + si + '" data-kind="name"><img src="' + st.nameImg.url + '"><button class="x" data-act="del">×</button><button class="rot" data-act="rot">旋转</button><div class="t">姓名图</div></div>'
+        : '<div class="thumb" data-si="' + si + '" data-kind="name" style="height:82px;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:12px">未传姓名图</div>'
+      var hwPart = st.hwImgs.map(function (it) {
+        return '<div class="thumb" data-id="' + it.id + '" data-si="' + si + '" data-kind="hw"><img src="' + it.url + '"><button class="x" data-act="del">×</button><button class="rot" data-act="rot">旋转' + (it.rot ? ' ' + it.rot + '°' : '') + '</button><div class="t">作业图</div></div>'
+      }).join('')
+      return '<div class="stu"><h5>' + (si + 1) + '. ' + (st.name ? escapeHtml(st.name) : '（待识别）') +
+        ' <button class="btn btn-sm btn-bad" data-rmstu="' + si + '">删除</button></h5>' +
+        '<div class="row"><span class="muted">姓名图：</span></div><div class="thumbs">' + namePart +
+        '<label class="thumb" style="display:flex;align-items:center;justify-content:center;cursor:pointer;color:#2563eb;font-size:22px;border-style:dashed">＋<input type="file" accept="image/*" class="hidden" data-addname="' + si + '"></label></div>' +
+        '<div class="row" style="margin-top:8px"><span class="muted">作业图：</span></div><div class="thumbs">' + hwPart +
+        '<label class="thumb" style="display:flex;align-items:center;justify-content:center;cursor:pointer;color:#2563eb;font-size:22px;border-style:dashed">＋<input type="file" accept="image/*" multiple class="hidden" data-addhw="' + si + '"></label></div></div>'
+    }).join('')
+    // 绑定
+    box.querySelectorAll('[data-rmstu]').forEach(function (b) {
+      b.onclick = function () { state.draft.students.splice(+b.getAttribute('data-rmstu'), 1); renderStudents() }
+    })
+    box.querySelectorAll('[data-addname]').forEach(function (inp) {
+      inp.onchange = function () {
+        var si = +inp.getAttribute('data-addname')
+        if (inp.files && inp.files[0]) {
+          var st = state.draft.students[si]
+          if (st.nameImg) URL.revokeObjectURL(st.nameImg.url)
+          var it = { id: nextId(), file: inp.files[0], url: URL.createObjectURL(inp.files[0]), rot: 0 }
+          var img = new Image(); img.onload = function () { it.natural = { w: img.naturalWidth, h: img.naturalHeight } }; img.src = it.url
+          st.nameImg = it
+          renderStudents()
+        }
+      }
+    })
+    box.querySelectorAll('[data-addhw]').forEach(function (inp) {
+      inp.onchange = function () {
+        var si = +inp.getAttribute('data-addhw')
+        readFiles(inp.files, state.draft.students[si].hwImgs, true)
+        renderStudents()
+      }
+    })
+    box.querySelectorAll('.thumb[data-kind]').forEach(function (el) {
+      var si = +el.getAttribute('data-si'), kind = el.getAttribute('data-kind')
+      var list = kind === 'name' ? [state.draft.students[si].nameImg] : state.draft.students[si].hwImgs
+      var del = el.querySelector('[data-act=del]')
+      if (del) del.onclick = function () {
+        var idx = list.findIndex(function (x) { return x && x.id === el.getAttribute('data-id') })
+        if (idx > -1) { URL.revokeObjectURL(list[idx].url); list.splice(idx, 1); renderStudents() }
+      }
+      var rot = el.querySelector('[data-act=rot]')
+      if (rot) rot.onclick = function () {
+        var it = list.find(function (x) { return x && x.id === el.getAttribute('data-id') })
+        if (it) { it.rot = ((it.rot || 0) + 90) % 360; renderStudents() }
+      }
+    })
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    })
+  }
+
+  function renderSummary() {
+    var d = state.draft
+    var totalImgs = d.stdImages.length + d.students.reduce(function (a, s) {
+      return a + (s.nameImg ? 1 : 0) + s.hwImgs.length
+    }, 0)
+    $('#summaryTable').querySelector('tbody').innerHTML =
+      '<tr><th>班级</th><td>' + escapeHtml(d.className) + '</td><th>作业次数</th><td>第 ' + d.hwCount + ' 次</td></tr>' +
+      '<tr><th>标准答案图</th><td>' + d.stdImages.length + ' 张</td><th>学生数</th><td>' + d.students.length + ' 人</td></tr>' +
+      '<tr><th>图片总数</th><td>' + totalImgs + ' 张</td><th>任务 ID</th><td class="muted">提交时生成</td></tr>'
+  }
+
+  /* ---------------- 提交管线 ---------------- */
+  function submitTask() {
+    var d = state.draft
+    var className = d.className.trim()
+    if (!className) { toast('请填写班级名称'); setStep(1); return }
+    if (!d.stdImages.length) { toast('请至少上传 1 张标准答案图'); setStep(2); return }
+    if (!d.students.length) { toast('请至少添加 1 名学生'); setStep(3); return }
+    for (var i = 0; i < d.students.length; i++) {
+      if (!d.students[i].hwImgs.length) { toast('第 ' + (i + 1) + ' 位学生缺少作业图'); setStep(3); return }
+    }
+    var btn = $('#btnSubmit')
+    btn.disabled = true
+    btn.textContent = '提交中…'
+    $('#uploadProgress').classList.remove('hidden')
+
+    var a = state.adapters
+    var cfg = window.APP_CONFIG.upload
+    var classKey = window.GraderFormat.classKey(className)
+    var taskId = window.GraderFormat.taskId(classKey, d.hwCount, window.GraderFormat.nowStamp())
+    var totalSteps = 1 + d.stdImages.length + d.students.length * 2
+    var doneSteps = 0
+    function progress(label) {
+      doneSteps++
+      $('#upLabel').textContent = label
+      $('#upCount').textContent = doneSteps + ' / ' + totalSteps
+      $('#upBar').style.width = Math.round(doneSteps / totalSteps * 100) + '%'
+    }
+
+    a.db.createTask({
+      task_id: taskId, class_name: className, class_key: classKey, hw_count: d.hwCount,
+      status: 'uploaded', standard_answer_images: [],
+    }).then(function () {
+      progress('任务已创建')
+      // 1) 标准答案图
+      return runPool(d.stdImages, cfg.concurrency, function (im) {
+        return prepareImage(im.file, im.rot).then(function (f) {
+          return a.storage.uploadImage('tasks/' + taskId + '/std/' + (im.id) + '.jpg', f)
+        })
+      })
+    }).then(function (stdRes) {
+      var stdPaths = stdRes.filter(function (r) { return r.ok }).map(function (r) { return r.value.path })
+      if (!stdPaths.length) throw new Error('标准答案图上传失败')
+      return a.db.updateTask(taskId, {
+        standard_answer_images: stdPaths.map(function (p, i) { return { index: i + 1, path: p } }),
+      })
+    }).then(function () {
+      // 2) 逐学生：姓名图 + 作业图（学生间串行、图间并行）
+      var rows = []
+      var chain = Promise.resolve()
+      d.students.forEach(function (st, si) {
+        chain = chain.then(function () {
+          var idx = si + 1
+          var pName = st.nameImg
+            ? prepareImage(st.nameImg.file, st.nameImg.rot).then(function (f) {
+                return a.storage.uploadImage('tasks/' + taskId + '/students/' + idx + '/name.jpg', f)
+              }).then(function (r) { progress('学生 ' + idx + ' 姓名图'); return r.path })
+            : Promise.resolve(null)
+          return pName.then(function (namePath) {
+            return runPool(st.hwImgs, cfg.concurrency, function (im) {
+              return prepareImage(im.file, im.rot).then(function (f) {
+                return a.storage.uploadImage('tasks/' + taskId + '/students/' + idx + '/hw_' + im.id + '.jpg', f)
+              })
+            }).then(function (hwRes) {
+              var hwPaths = hwRes.filter(function (r) { return r.ok }).map(function (r) { return r.value.path })
+              progress('学生 ' + idx + ' 作业图')
+              rows.push({
+                idx: idx, name: st.name ? st.name.trim() : null,
+                name_source: st.nameImg ? 'image' : 'text',
+                name_image_path: namePath, homework_image_paths: hwPaths, grading_status: 'pending',
+              })
+            })
+          })
+        })
+      })
+      return chain.then(function () { return rows })
+    }).then(function (rows) {
+      return a.db.addStudents(taskId, rows).then(function () {
+        progress('学生记录已写入')
+        return a.db.updateTask(taskId, { student_count: rows.length })
+      })
+    }).then(function () {
+      // 3) 名册并入（保留现状语义：本次真实姓名并入，可后续在名册页管理）
+      var names = d.students.map(function (s) { return s.name ? s.name.trim() : '' }).filter(Boolean)
+      if (!names.length) return null
+      return a.db.getRoster(classKey).then(function (existing) {
+        var merged = Array.from(new Set(existing.concat(names))).sort()
+        return a.db.saveRosterNames(classKey, merged)
+      }).catch(function () { return null }) // 名册失败不阻塞任务创建
+    }).then(function () {
+      btn.disabled = false
+      btn.textContent = '生成任务并上传'
+      toast('任务创建成功：' + taskId)
+      // 重置草稿
+      state.draft = { className: '', hwCount: 1, stdImages: [], students: [] }
+      $('#className').value = ''; $('#hwCount').value = '1'
+      renderStd(); renderStudents()
+      loadTasks()
+      showView('tasks')
+    }).catch(function (err) {
+      btn.disabled = false
+      btn.textContent = '生成任务并上传'
+      $('#upLabel').textContent = '上传失败'
+      toast('失败：' + (err && err.message ? err.message : String(err)))
+      console.error('[submit]', err)
+    })
+  }
+
+  /* ---------------- 任务列表 / 详情 ---------------- */
+  var STATUS_TEXT = { uploaded: '已上传', matching: '闸门校验中', ready: '就绪', grading: '判分中', review: '复核中', graded: '已出分', matching_failed: '闸门未过' }
+  function loadTasks() {
+    showView('tasks')
+    $('#taskRows').innerHTML = '<tr><td colspan="6" class="muted">加载中…</td></tr>'
+    state.adapters.db.listTasks().then(function (tasks) {
+      state.tasks = tasks
+      if (!tasks.length) {
+        $('#taskRows').innerHTML = '<tr><td colspan="6" class="muted">暂无任务，点右上角「新建批改任务」开始。</td></tr>'
+        return
+      }
+      $('#taskRows').innerHTML = tasks.map(function (t) {
+        return '<tr><td>' + escapeHtml(t.task_id) + '</td><td>' + escapeHtml(t.class_name) + '</td><td>第 ' + (t.hw_count || '-') + ' 次</td>' +
+          '<td>' + (t.student_count || 0) + '</td><td><span class="st ' + t.status + '">' + (STATUS_TEXT[t.status] || t.status) + '</span></td>' +
+          '<td>' + escapeHtml(t.created_at || '') + '</td>' +
+          '<td><button class="btn btn-sm" data-open="' + escapeHtml(t.task_id) + '">详情</button></td></tr>'
+      }).join('')
+      $$('#taskRows [data-open]').forEach(function (b) {
+        b.onclick = function () { openTask(b.getAttribute('data-open')) }
+      })
+    }).catch(function (e) {
+      $('#taskRows').innerHTML = '<tr><td colspan="6" style="color:#b91c1c">加载失败：' + escapeHtml(e.message) + '</td></tr>'
+    })
+  }
+
+  function openTask(taskId) {
+    var a = state.adapters
+    $('#taskTitle').textContent = taskId
+    $('#stdImgs').innerHTML = '<span class="muted">加载中…</span>'
+    $('#stuDetail').innerHTML = '<span class="muted">加载中…</span>'
+    showView('task')
+    Promise.all([a.db.getTask(taskId), a.db.listStudents(taskId)]).then(function (rs) {
+      var task = rs[0], students = rs[1]
+      state.currentTask = { task: task, students: students }
+      var st = $('#taskStatus')
+      st.textContent = STATUS_TEXT[task.status] || task.status
+      st.className = 'st ' + task.status
+      renderStages(task.status)
+      // 答案图
+      var stds = task.standard_answer_images || []
+      if (!stds.length) { $('#stdImgs').innerHTML = '<span class="muted">无标准答案图</span>'; return }
+      $('#stdImgs').innerHTML = stds.map(function (s) { return '<img data-src="' + escapeHtml(s.path) + '" alt="">' }).join('')
+      $$('#stdImgs img').forEach(function (img) {
+        Promise.resolve(a.storage.imageUrl(img.getAttribute('data-src'))).then(function (u) { if (u) img.src = u }).catch(function () {})
+      })
+      // 学生
+      $('#stuDetail').innerHTML = students.map(function (s) {
+        var imgs = (s.homework_image_paths || []).map(function (p) { return '<img data-src="' + escapeHtml(p) + '" alt="">' }).join('')
+        var nameImg = s.name_image_path ? '<img data-src="' + escapeHtml(s.name_image_path) + '" alt="">' : ''
+        return '<div class="stu"><h5>' + s.idx + '. ' + escapeHtml(s.name || '（待识别）') +
+          ' <span class="st ' + (s.grading_status || 'pending') + '">' + (s.grading_status || 'pending') + '</span>' +
+          (s.name_confidence === 'low' ? ' <span class="st matching_failed">姓名待确认</span>' : '') +
+          '</h5><div class="imgbox"><figure>' + (nameImg || '<span class="muted">无姓名图</span>') + '<figcaption>姓名图</figcaption></figure>' +
+          '<figure style="width:auto;flex:1"><div class="imgs">' + (imgs || '<span class="muted">无作业图</span>') + '</div><figcaption>作业图（' + (s.homework_image_paths || []).length + ' 张）</figcaption></figure></div></div>'
+      }).join('')
+      $$('#stuDetail img[data-src]').forEach(function (img) {
+        Promise.resolve(a.storage.imageUrl(img.getAttribute('data-src'))).then(function (u) { if (u) img.src = u }).catch(function () {})
+      })
+    }).catch(function (e) {
+      toast('加载失败：' + e.message)
+    })
+  }
+
+  function renderStages(status) {
+    var order = ['uploaded', 'matching', 'ready', 'grading', 'review', 'graded']
+    var cur = order.indexOf(status)
+    if (status === 'matching_failed') cur = 1
+    $$('#taskStages span').forEach(function (el) {
+      var i = order.indexOf(el.getAttribute('data-stage'))
+      el.classList.toggle('done', cur > -1 && i < cur)
+      el.classList.toggle('on', i === cur)
+    })
+  }
+
+  /* ---------------- 登录 ---------------- */
+  function showLogin() {
+    state.user = null
+    setHeader(null)
+    showView('login')
+    var cloud = $('#loginCloud'), local = $('#loginLocal')
+    cloud.classList.toggle('hidden', state.mode !== 'cloud')
+    local.classList.toggle('hidden', state.mode !== 'selfhost')
+  }
+
+  function afterLogin(user) {
+    state.user = user
+    setHeader(user)
+    loadTasks()
+  }
+
+  function bindLogin() {
+    // 云：手机 OTP
+    $('#btnSendCode').onclick = function () {
+      var phone = $('#phone').value.trim()
+      showErr('#phoneErr', '')
+      if (!/^1\d{10}$/.test(phone)) { showErr('#phoneErr', '请输入正确的 11 位手机号'); return }
+      var btn = this
+      btn.disabled = true
+      state.adapters.auth.sendPhoneCode(phone).then(function () {
+        toast('验证码已发送')
+        var left = 60
+        btn.textContent = left + 's 后重发'
+        var t = setInterval(function () {
+          left--
+          btn.textContent = left + 's 后重发'
+          if (left <= 0) { clearInterval(t); btn.disabled = false; btn.textContent = '获取验证码' }
+        }, 1000)
+      }).catch(function (e) {
+        btn.disabled = false
+        showErr('#loginErr', e.message)
+      })
+    }
+    $('#btnVerify').onclick = function () {
+      var phone = $('#phone').value.trim(), code = $('#code').value.trim()
+      showErr('#loginErr', '')
+      if (!/^\d{6}$/.test(code)) { showErr('#loginErr', '请输入 6 位验证码'); return }
+      state.adapters.auth.verifyPhoneCode(phone, code).then(afterLogin).catch(function (e) { showErr('#loginErr', e.message) })
+    }
+    $('#btnWbLogin').onclick = function () {
+      state.adapters.auth.signInWithWorkbuddy().catch(function (e) { showErr('#loginErr', e.message) })
+    }
+    // 本地：口令
+    $('#btnPwdLogin').onclick = function () {
+      showErr('#loginErr', '')
+      state.adapters.auth.signInWithPassword($('#password').value).then(afterLogin).catch(function (e) { showErr('#loginErr', e.message) })
+    }
+    $('#btnLogout').onclick = function () {
+      state.adapters.auth.signOut().then(showLogin).catch(function () { showLogin() })
+    }
+  }
+
+  /* ---------------- 启动 ---------------- */
+  function boot() {
+    try {
+      state.adapters = window.getAdapters()
+      state.mode = window.APP_MODE
+    } catch (e) {
+      showView('login')
+      showErr('#loginErr', '初始化失败：' + e.message + '（云模式需 config/publicConfig.js 真实配置）')
+      return
+    }
+    bindLogin()
+    setHeader(null)
+    state.adapters.auth.restoreAuth().then(function (session) {
+      if (session) afterLogin(session.user ? { name: session.user.name } : { name: '已登录' })
+      else showLogin()
+    }).catch(function (e) {
+      showLogin()
+      showErr('#loginErr', e.message)
+    })
+  }
+
+  /* ---------------- 向导事件 ---------------- */
+  function bindWizard() {
+    $('#toStep2').onclick = function () {
+      var cn = $('#className').value.trim()
+      if (!cn) { toast('请填写班级名称'); return }
+      state.draft.className = cn
+      state.draft.hwCount = Math.max(1, Math.min(99, +$('#hwCount').value || 1))
+      setStep(2)
+    }
+    $('#backStep1').onclick = function () { setStep(1) }
+    $('#backStep2').onclick = function () { setStep(2) }
+    $('#backStep3').onclick = function () { setStep(3) }
+    $('#toStep3').onclick = function () {
+      if (!state.draft.stdImages.length) { toast('请至少上传 1 张标准答案图'); return }
+      setStep(3)
+    }
+    $('#toStep4').onclick = function () {
+      if (!state.draft.students.length) { toast('请至少添加 1 名学生'); return }
+      for (var i = 0; i < state.draft.students.length; i++) {
+        if (!state.draft.students[i].hwImgs.length) { toast('第 ' + (i + 1) + ' 位学生缺少作业图'); return }
+      }
+      renderSummary()
+      setStep(4)
+    }
+    $('#btnAddStu').onclick = function () {
+      var name = $('#stuName').value.trim()
+      state.draft.students.push({ id: nextId(), name: name, nameImg: null, hwImgs: [] })
+      $('#stuName').value = ''
+      renderStudents()
+    }
+    $('#btnSubmit').onclick = submitTask
+    bindDrop($('#stdDrop'), $('#stdFile'), function (files) {
+      readFiles(files, state.draft.stdImages, false)
+      renderStd()
+    })
+    $('#btnNewTask').onclick = function () { setStep(1); showView('upload') }
+    $('#btnRefreshTasks').onclick = loadTasks
+    $('#btnBackTasks').onclick = loadTasks
+    renderStd()
+    renderStudents()
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { boot(); bindWizard() })
+  else { boot(); bindWizard() }
+})()
