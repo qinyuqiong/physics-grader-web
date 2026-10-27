@@ -462,7 +462,7 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'ui/thumb.js', 'config.js', 'app.js']
+  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'ui/thumb.js', 'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
   const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
@@ -521,6 +521,197 @@ test('thumbImgHtml：URL 引号转义防注入', () => {
   assert.ok(h.indexOf('"onerror') === -1, h)
   assert.ok(h.indexOf('&quot;') > -1)
 })
+
+/* ================= 9. gating.js（M3 答案匹配闸门） ================= */
+section('grader/gating.js')
+const gating = require(path.join(ROOT, 'grader', 'gating.js'))
+
+const GATE_TASK = {
+  taskId: 't-gate',
+  standardAnswerImages: [{ index: 2, path: 'std/b.jpg' }, { index: 1, path: 'std/a.jpg' }],
+}
+function makeStudents(n) {
+  const out = []
+  for (let i = 1; i <= n; i++) out.push({ idx: i, name: '学生' + i, homework_image_paths: ['hw/' + i + '.jpg'] })
+  return out
+}
+
+test('pickSamples 前/中/后均匀抽样（29 人 → 1/15/29）', () => {
+  assert.deepStrictEqual(gating.pickSamples(makeStudents(29), 3).map((x) => x.idx), [1, 15, 29])
+})
+test('pickSamples 人数不足去重、空名单为空', () => {
+  assert.deepStrictEqual(gating.pickSamples(makeStudents(2), 3).map((x) => x.idx), [1, 2])
+  assert.deepStrictEqual(gating.pickSamples(makeStudents(1), 3).map((x) => x.idx), [1])
+  assert.deepStrictEqual(gating.pickSamples([], 3), [])
+})
+test('pickSamples sampleSize=1 取首位；超长按人数封顶', () => {
+  assert.deepStrictEqual(gating.pickSamples(makeStudents(10), 1).map((x) => x.idx), [1])
+  assert.strictEqual(gating.pickSamples(makeStudents(4), 9).length, 4)
+})
+test('collectStdPaths 按 index 升序且跳过空路径', () => {
+  assert.deepStrictEqual(gating.collectStdPaths(GATE_TASK), ['std/a.jpg', 'std/b.jpg'])
+  assert.deepStrictEqual(
+    gating.collectStdPaths({ standardAnswerImages: [{ index: 1 }, { index: 2, path: 'x.jpg' }] }), ['x.jpg'])
+  assert.deepStrictEqual(gating.collectStdPaths({}), [])
+})
+test('buildGateMessages system 在前，图片=答案图+单生试卷图', () => {
+  const msgs = gating.buildGateMessages(prompt, [
+    { kind: 'dataurl', url: 'data:a' },
+    { kind: 'dataurl', url: 'data:b' },
+  ])
+  assert.strictEqual(msgs.length, 2)
+  assert.strictEqual(msgs[0].role, 'system')
+  assert.ok(msgs[0].content.includes('校验员'))
+  assert.strictEqual(msgs[1].content[0].type, 'text')
+  const imgs = msgs[1].content.filter((c) => c.type === 'image_url').map((c) => c.image_url.url)
+  assert.deepStrictEqual(imgs, ['data:a', 'data:b'])
+})
+test('parseGateResult 合法结果；evidence 缺省为空数组', () => {
+  const r = gating.parseGateResult('{"match":true,"reason":"一致"}', validate.parseLlmJson)
+  assert.strictEqual(r.match, true)
+  assert.deepStrictEqual(r.evidence, [])
+  assert.strictEqual(r.reason, '一致')
+  const r2 = gating.parseGateResult(
+    '```json\n{"match":false,"evidence":[{"item":"x","verdict":"不符"}],"reason":"r"}\n```',
+    validate.parseLlmJson)
+  assert.strictEqual(r2.match, false)
+  assert.strictEqual(r2.evidence.length, 1)
+})
+test('parseGateResult 缺 match 或非布尔 → 抛错', () => {
+  assert.throws(() => gating.parseGateResult('{"reason":"x"}', validate.parseLlmJson), /match/)
+  assert.throws(() => gating.parseGateResult('{"match":"yes"}', validate.parseLlmJson), /match/)
+})
+test('aggregateGate 全通过 match=true；任一不符含 failed 明细与合并 reason', () => {
+  const ok = gating.aggregateGate([
+    { idx: 1, name: '甲', match: true, evidence: [], reason: '' },
+    { idx: 2, name: '乙', match: true, evidence: [], reason: '' },
+  ])
+  assert.strictEqual(ok.match, true)
+  assert.strictEqual(ok.checked, 2)
+  const bad = gating.aggregateGate([
+    { idx: 1, name: '甲', match: true, evidence: [], reason: '' },
+    { idx: 2, name: '乙', match: false, evidence: [{ item: '第3题', verdict: '不符' }], reason: '第3题不符' },
+  ])
+  assert.strictEqual(bad.match, false)
+  assert.strictEqual(bad.failed.length, 1)
+  assert.strictEqual(bad.failed[0].idx, 2)
+  assert.ok(bad.reason.includes('第3题不符'))
+})
+test('aggregateGate 空结果 fail-closed（match=false）', () => {
+  assert.strictEqual(gating.aggregateGate([]).match, false)
+})
+test('gateStatus 映射 ready / matching_failed', () => {
+  assert.strictEqual(gating.gateStatus({ match: true }), 'ready')
+  assert.strictEqual(gating.gateStatus({ match: false }), 'matching_failed')
+})
+
+async function runGatingAsyncTests() {
+  const tests = []
+  const atest = (name, fn) => tests.push({ name, fn })
+
+  function makeGateAdapters(responder) {
+    const st = { calls: [], modelCalls: 0 }
+    return {
+      st,
+      storage: { imageUrl: (p) => '/api/files/' + p },
+      llm: {
+        async listModels() { st.modelCalls++; return [{ id: 'mock-model' }] },
+        async chatStream({ model, messages }) {
+          st.calls.push({ model, messages })
+          return responder(messages)
+        },
+      },
+    }
+  }
+  const gateJson = (match, reason) => JSON.stringify({
+    match,
+    evidence: match ? [] : [{ item: '第3题', answerKey: 'B', examPaper: '内容不同', verdict: '不符' }],
+    reason,
+  })
+  const fetchOk = async (url) => 'data:' + url
+
+  atest('runGate：29 人任务抽样 3 人，全部一致 → ready', async () => {
+    const adapters = makeGateAdapters(() => gateJson(true, '一致'))
+    const fetched = []
+    const agg = await gating.runGate({
+      adapters, task: GATE_TASK, students: makeStudents(29),
+      fetchImageAsDataUrl: async (url) => { fetched.push(url); return fetchOk(url) },
+      model: 'mock-model',
+    })
+    assert.strictEqual(agg.match, true)
+    assert.strictEqual(agg.checked, 3)
+    assert.strictEqual(adapters.st.calls.length, 3)
+    assert.strictEqual(fetched.length, 3 * 3) // 每人 2 张答案图 + 1 张试卷图
+    const hwUrls = adapters.st.calls.map((c) =>
+      c.messages[1].content.filter((x) => x.type === 'image_url').pop().image_url.url)
+    assert.ok(hwUrls.some((u) => u.includes('hw/1.jpg')))
+    assert.ok(hwUrls.some((u) => u.includes('hw/15.jpg')))
+    assert.ok(hwUrls.some((u) => u.includes('hw/29.jpg')))
+    const firstImgs = adapters.st.calls[0].messages[1].content
+      .filter((c) => c.type === 'image_url').map((c) => c.image_url.url)
+    assert.deepStrictEqual(firstImgs.slice(0, 2), ['data:/api/files/std/a.jpg', 'data:/api/files/std/b.jpg'])
+  })
+
+  atest('runGate：一人不符 → matching_failed，failed 明细带 idx 与证据', async () => {
+    const adapters = makeGateAdapters((messages) => {
+      const hw = messages[1].content.filter((c) => c.type === 'image_url').pop().image_url.url
+      return hw.includes('hw/15.jpg') ? gateJson(false, '第3题不符') : gateJson(true, '一致')
+    })
+    const agg = await gating.runGate({
+      adapters, task: GATE_TASK, students: makeStudents(29),
+      fetchImageAsDataUrl: fetchOk, model: 'mock-model',
+    })
+    assert.strictEqual(agg.match, false)
+    assert.strictEqual(agg.checked, 3)
+    assert.strictEqual(gating.gateStatus(agg), 'matching_failed')
+    assert.strictEqual(agg.failed.length, 1)
+    assert.strictEqual(agg.failed[0].idx, 15)
+    assert.strictEqual(agg.failed[0].evidence.length, 1)
+    assert.ok(agg.reason.includes('第3题不符'))
+  })
+
+  atest('runGate：LLM 异常按不符处理（fail-closed）且原因可见', async () => {
+    const adapters = makeGateAdapters(() => { throw new Error('上游 502') })
+    const agg = await gating.runGate({
+      adapters, task: GATE_TASK, students: makeStudents(2),
+      fetchImageAsDataUrl: fetchOk, model: 'mock-model',
+    })
+    assert.strictEqual(agg.match, false)
+    assert.ok(agg.reason.includes('上游 502'))
+  })
+
+  atest('runGate：缺标准答案图 / 无学生 → 明确报错', async () => {
+    const adapters = makeGateAdapters(() => gateJson(true, ''))
+    await assert.rejects(
+      () => gating.runGate({ adapters, task: { standardAnswerImages: [] }, students: makeStudents(2), fetchImageAsDataUrl: fetchOk, model: 'mock-model' }),
+      /标准答案图/)
+    await assert.rejects(
+      () => gating.runGate({ adapters, task: GATE_TASK, students: [], fetchImageAsDataUrl: fetchOk, model: 'mock-model' }),
+      /学生/)
+  })
+
+  atest('runGate：模型列表为空 → 抛错（未配 Key）', async () => {
+    const adapters = {
+      storage: { imageUrl: (p) => '/f/' + p },
+      llm: { async listModels() { return [] }, async chatStream() { return '{}' } },
+    }
+    await assert.rejects(
+      () => gating.runGate({ adapters, task: GATE_TASK, students: makeStudents(2), fetchImageAsDataUrl: fetchOk }),
+      /没有可用模型/)
+  })
+
+  for (const t of tests) {
+    try {
+      await t.fn()
+      passed++
+      console.log('  ok  ' + t.name)
+    } catch (err) {
+      failed++
+      failures.push({ name: t.name, err })
+      console.log('  FAIL ' + t.name + ' :: ' + err.message)
+    }
+  }
+}
 
 async function runGradingAsyncTests() {
   const tests = []
@@ -715,6 +906,7 @@ async function runGradingAsyncTests() {
 
 runAsyncTests()
   .then(runGradingAsyncTests)
+  .then(runGatingAsyncTests)
   .then(() => {
     console.log('\n========================================')
     console.log('通过 ' + passed + ' / ' + (passed + failed) + (failed ? '，失败 ' + failed : '，全部通过'))

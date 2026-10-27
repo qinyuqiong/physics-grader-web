@@ -20,6 +20,7 @@
     tasks: [],
     currentTask: null,
     grading: { running: false },
+    gate: { running: false },
     urlCache: {},
   }
   var seq = 0
@@ -438,9 +439,12 @@
       st.textContent = STATUS_TEXT[task.status] || task.status
       st.className = 'st ' + task.status
       renderStages(task.status)
-      // 判分入口：已出分任务隐藏；复核中/判分失败可再次点击（断点续判自动跳过已出分）
-      $('#btnGrade').classList.toggle('hidden', task.status === 'graded')
-      if (task.status === 'graded') setGradeBtn(false)
+      // 闸门结果 + 入口：已出分任务隐藏校验/判分入口（复核中/闸门未过可重跑）
+      renderGateResult(task)
+      var canRun = task.status !== 'graded'
+      $('#btnGate').classList.toggle('hidden', !canRun)
+      $('#btnGrade').classList.toggle('hidden', !canRun)
+      if (!canRun) { setGateBtn(false); setGradeBtn(false) }
       // 答案图
       var stds = task.standard_answer_images || []
       if (!stds.length) { $('#stdImgs').innerHTML = '<span class="muted">无标准答案图</span>'; return }
@@ -482,7 +486,124 @@
     })
   }
 
-  /* ---------------- 判分（M4 / P1-1） ---------------- */
+  /* ---------------- 确认弹窗 ---------------- */
+  function confirmModal(title, bodyHtml) {
+    return new Promise(function (resolve) {
+      var m = $('#modal')
+      $('#modalTitle').textContent = title
+      $('#modalBody').innerHTML = bodyHtml
+      m.classList.remove('hidden')
+      function done(v) {
+        m.classList.add('hidden')
+        m.onclick = null
+        $('#modalOk').onclick = null
+        $('#modalCancel').onclick = null
+        resolve(v)
+      }
+      $('#modalOk').onclick = function () { done(true) }
+      $('#modalCancel').onclick = function () { done(false) }
+      m.onclick = function (e) { if (e.target === m) done(false) }
+    })
+  }
+
+  /* ---------------- 闸门（M3 / P1-2） ---------------- */
+  function setGateBtn(running) {
+    var btn = $('#btnGate')
+    if (!btn) return
+    btn.disabled = !!running
+    btn.textContent = running ? '校验中…' : '校验答案'
+  }
+  function pickModelId(a) {
+    return a.llm.listModels().then(function (models) {
+      var list = (models || []).filter(function (m) { return m && m.disabled !== true })
+      if (!list.length) throw new Error('没有可用模型（自部署模式需配置 OPENAI_API_KEY）')
+      return list[0].id
+    })
+  }
+  /** 跑闸门并落库：status → ready/matching_failed，结果写 task.progress.gate */
+  function runGateFlow(task, students) {
+    var a = state.adapters
+    return pickModelId(a).then(function (modelId) {
+      return window.GraderGating.runGate({
+        adapters: a,
+        task: { taskId: task.task_id, standardAnswerImages: task.standard_answer_images || [] },
+        students: students || [],
+        model: modelId,
+        sampleSize: 3,
+      })
+    }).then(function (agg) {
+      var progress = Object.assign({}, task.progress || {})
+      progress.gate = {
+        match: agg.match, checked: agg.checked, failed: agg.failed,
+        reason: agg.reason, at: agg.at || new Date().toISOString(),
+      }
+      return a.db.updateTask(task.task_id, {
+        status: window.GraderGating.gateStatus(agg),
+        progress: progress,
+      }).then(function () { return agg })
+    })
+  }
+  /** ISO 时间 → 本地可读（YYYY-MM-DD HH:mm），异常值原样返回 */
+  function fmtTime(iso) {
+    if (!iso) return ''
+    var d = new Date(iso)
+    if (isNaN(d.getTime())) return String(iso)
+    var p = function (n) { return String(n).length < 2 ? '0' + n : String(n) }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+  }
+  function gateSummaryHtml(gate) {
+    var cls = gate.match ? 'gate-ok' : 'gate-bad'
+    var failedN = (gate.failed || []).length
+    var head = gate.match
+      ? '<span class="' + cls + '">校验通过</span><span class="muted"> · 抽样 ' + gate.checked + ' 人</span>'
+      : '<span class="' + cls + '">校验未通过</span><span class="muted"> · 抽样 ' + gate.checked + ' 人，' + failedN + ' 人不符</span>'
+    var at = gate.at ? '<span class="muted"> · ' + escapeHtml(fmtTime(gate.at)) + '</span>' : ''
+    var reason = gate.reason ? '<p class="' + cls + '" style="margin-top:6px">' + escapeHtml(gate.reason) + '</p>' : ''
+    var rows = ''
+    ;(gate.failed || []).forEach(function (f) {
+      ;(f.evidence || []).forEach(function (e) {
+        rows += '<tr><td>' + f.idx + (f.name ? ' ' + escapeHtml(f.name) : '') + '</td>' +
+          '<td>' + escapeHtml(e.item || '') + '</td><td>' + escapeHtml(e.answerKey || '') + '</td>' +
+          '<td>' + escapeHtml(e.examPaper || '') + '</td><td>' + escapeHtml(e.verdict || '') + '</td></tr>'
+      })
+    })
+    var table = rows
+      ? '<table class="tb" style="margin-top:8px"><thead><tr><th>学生</th><th>对比项</th><th>答案键</th><th>试卷</th><th>结论</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      : ''
+    return '<h4>答案匹配校验</h4><div style="margin-top:6px">' + head + at + '</div>' + reason + table
+  }
+  function renderGateResult(task) {
+    var box = $('#gateResult')
+    if (!box) return
+    var gate = task.progress && task.progress.gate
+    if (!gate) { box.classList.add('hidden'); box.innerHTML = ''; return }
+    box.innerHTML = gateSummaryHtml(gate)
+    box.classList.remove('hidden')
+  }
+  function startGate() {
+    var cur = state.currentTask
+    if (!cur || state.gate.running || state.grading.running) return
+    var task = cur.task
+    var prevStatus = task.status
+    var a = state.adapters
+    state.gate.running = true
+    setGateBtn(true)
+    a.db.updateTask(task.task_id, { status: 'matching' }).catch(function () {})
+    runGateFlow(task, cur.students).then(function (agg) {
+      toast(agg.match
+        ? '答案校验通过（抽样 ' + agg.checked + ' 人）'
+        : '答案校验未通过：' + (agg.reason || '存在不符项'))
+    }).catch(function (err) {
+      toast('校验失败：' + (err && err.message ? err.message : String(err)))
+      a.db.updateTask(task.task_id, { status: prevStatus }).catch(function () {})
+    }).then(function () {
+      state.gate.running = false
+      setGateBtn(false)
+      if (state.currentTask && state.currentTask.task.task_id === task.task_id) openTask(task.task_id)
+    })
+  }
+
+  /* ---------------- 判分（M4 / P1-1，闸门前置 P1-2） ---------------- */
   function setGradeBtn(running) {
     var btn = $('#btnGrade')
     if (!btn) return
@@ -491,28 +612,51 @@
   }
   function startGrading() {
     var cur = state.currentTask
-    if (!cur || state.grading.running) return
+    if (!cur || state.grading.running || state.gate.running) return
     var task = cur.task
     var prevStatus = task.status
     var a = state.adapters
     var cfg = window.APP_CONFIG.grading
+    var taskGate = task.progress && task.progress.gate
+    var settledGate = null
     state.grading.running = true
     setGradeBtn(true)
     $('#gradeProgress').classList.remove('hidden')
     $('#gradeLabel').textContent = '准备中…'
     $('#gradeCount').textContent = ''
     $('#gradeBar').style.width = '0%'
-    a.db.updateTask(task.task_id, { status: 'grading' }).catch(function () {})
-    a.llm.listModels().then(function (models) {
-      var list = (models || []).filter(function (m) { return m && m.disabled !== true })
-      if (!list.length) throw new Error('没有可用模型（自部署模式需配置 OPENAI_API_KEY）')
+
+    // 闸门前置：ready/review 视为已通过；matching_failed 复用既有结果；其余先跑闸门
+    var gatePromise
+    if (task.status === 'ready' || task.status === 'review' || (taskGate && taskGate.match)) {
+      gatePromise = Promise.resolve(taskGate || { match: true })
+    } else if (task.status === 'matching_failed' && taskGate) {
+      gatePromise = Promise.resolve(taskGate)
+    } else {
+      $('#gradeLabel').textContent = '答案校验中…'
+      a.db.updateTask(task.task_id, { status: 'matching' }).catch(function () {})
+      gatePromise = runGateFlow(task, cur.students)
+    }
+
+    gatePromise.then(function (g) {
+      settledGate = g || null
+      if (g && !g.match) {
+        var body = '<p>抽样 ' + (g.checked || 0) + ' 人比对不一致：</p>' +
+          '<p class="gate-bad">' + escapeHtml(g.reason || '存在不符项') + '</p>' +
+          '<p class="muted">标准答案图可能与本次试卷不匹配。仍要按当前答案判分吗？</p>'
+        return confirmModal('答案校验未通过', body).then(function (ok) {
+          if (!ok) { var e = new Error('已取消判分'); e.cancelled = true; throw e }
+          return pickModelId(a)
+        })
+      }
+      return pickModelId(a)
+    }).then(function (modelId) {
+      a.db.updateTask(task.task_id, { status: 'grading' }).catch(function () {})
       var writeQueue = [] // 收集逐生落库 Promise：gradeTask 不等待 onStudentDone，收尾前必须全部落定
       var ctx = {
         adapters: a,
         task: { taskId: task.task_id, standardAnswerImages: task.standard_answer_images || [] },
-        // P1-1：answer_keys 未启用，expectedQuestions/expectedTotal 留空，校验走自洽口径
-        //（score 合计/题号重复/姓名字段），闸门与题目基准随 P1-2/M3 补齐
-        model: list[0].id,
+        model: modelId,
         concurrency: cfg.concurrency,
         maxRetries: cfg.maxRetries,
         baseDelayMs: cfg.baseDelayMs,
@@ -554,8 +698,16 @@
           })
       })
     }).catch(function (err) {
-      toast('判分失败：' + (err && err.message ? err.message : String(err)))
-      a.db.updateTask(task.task_id, { status: prevStatus }).catch(function () {})
+      if (err && err.cancelled) {
+        toast('已取消判分')
+        // 闸门刚跑过则保留其真实状态（ready/matching_failed），否则回滚原状态
+        if (!settledGate) a.db.updateTask(task.task_id, { status: prevStatus }).catch(function () {})
+      } else {
+        toast('判分失败：' + (err && err.message ? err.message : String(err)))
+        a.db.updateTask(task.task_id, {
+          status: settledGate ? window.GraderGating.gateStatus(settledGate) : prevStatus,
+        }).catch(function () {})
+      }
     }).then(function () {
       state.grading.running = false
       setGradeBtn(false)
@@ -680,6 +832,7 @@
     $('#btnNewTask').onclick = function () { setStep(1); showView('upload') }
     $('#btnRefreshTasks').onclick = loadTasks
     $('#btnBackTasks').onclick = loadTasks
+    $('#btnGate').onclick = startGate
     $('#btnGrade').onclick = startGrading
     renderStd()
     renderStudents()
