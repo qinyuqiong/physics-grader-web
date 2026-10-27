@@ -463,7 +463,7 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'ui/thumb.js', 'config.js', 'app.js']
+  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js', 'ui/thumb.js', 'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
   const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
@@ -1112,10 +1112,163 @@ async function runGradingAsyncTests() {
   }
 }
 
+/* ================= 班级学情报告（P2-1） ================= */
+// 夹具：2 人已判（张三 5/10、李四 10/10）+ 1 人未判 + 1 人缺交（按 0 分计入分母）
+const REPORT_ROWS = [
+  {
+    idx: 1, name: '张三', grading_status: 'graded', score: 5, total_score: 10,
+    grading_result: {
+      questions: [
+        { q: 1, score: 5, correct: true, studentAnswer: 'A', standardAnswer: 'A' },
+        { q: 2, score: 0, correct: false, studentAnswer: 'C', standardAnswer: 'B' },
+      ],
+    },
+  },
+  {
+    idx: 2, name: '李四', grading_status: 'graded', score: 10, total_score: 10,
+    grading_result: {
+      questions: [
+        { q: 1, score: 5, correct: true, studentAnswer: 'A', standardAnswer: 'A' },
+        { q: 2, score: 5, correct: true, studentAnswer: 'B', standardAnswer: 'B' },
+      ],
+    },
+  },
+  { idx: 3, name: '王五', grading_status: 'pending', score: null, total_score: null, grading_result: null },
+]
+const REPORT_ABSENT = ['缺交甲']
+
+function runReportTests() {
+  section('grader/report.js（班级学情报告）')
+  const reportMod = require(path.join(ROOT, 'grader', 'report.js'))
+  const tests = []
+  const atest = (name, fn) => tests.push({ name, fn })
+  const build = (rows, absent) => reportMod.buildReport(rows || REPORT_ROWS, absent || REPORT_ABSENT, {
+    taskId: '本地测试班_第1次作业_20261027', className: '本地测试班', hwCount: 1,
+    generatedAt: '2026-10-27T01:30:00.000Z',
+  })
+
+  atest('buildReport 人数构成：已判/未判/缺交/名单总数/统计人数', () => {
+    const r = build()
+    assert.deepStrictEqual(r.counts, { submitted: 3, graded: 2, absent: 1, ungraded: 1, total: 4, counted: 3 })
+  })
+
+  atest('buildReport 正确率：未判不计入分母，缺交按 0 分计入（15/30=50.0%）', () => {
+    const r = build()
+    assert.strictEqual(r.overall.accuracy, 0.5)
+    assert.strictEqual(r.overall.accuracyPercent, '50.0%')
+    assert.strictEqual(r.overall.fullScore, 10)
+    assert.strictEqual(r.overall.avgScore, 7.5) // 已判学生均分（5+10）/2
+    assert.strictEqual(r.overall.maxScore, 10)
+    assert.strictEqual(r.overall.minScore, 5)
+    assert.strictEqual(r.overall.passRate, 0.3333) // 及格（≥60%）：仅李四，分母含缺交
+  })
+
+  atest('buildReport 逐题错误率降序，错误名单含缺交学生', () => {
+    const r = build()
+    assert.strictEqual(r.perQuestion.length, 2)
+    assert.strictEqual(r.perQuestion[0].q, 2)
+    assert.strictEqual(r.perQuestion[0].correctCount, 1)
+    assert.strictEqual(r.perQuestion[0].totalCount, 3)
+    assert.strictEqual(r.perQuestion[0].errorRate, 0.6667)
+    assert.deepStrictEqual(r.perQuestion[0].wrongNames, ['张三', '缺交甲'])
+    assert.strictEqual(r.perQuestion[1].q, 1)
+    assert.strictEqual(r.perQuestion[1].errorRate, 0.3333)
+  })
+
+  atest('buildReport 需重讲题=错误率≥50%，关注题=30%~50%', () => {
+    const r = build()
+    assert.deepStrictEqual(r.hardQuestions.map((x) => x.q), [2])
+    assert.deepStrictEqual(r.perQuestion.map((x) => x.level), ['hard', 'watch'])
+  })
+
+  atest('buildReport 薄弱学生：正确率<60%，带失分题号', () => {
+    const r = build()
+    assert.strictEqual(r.weakStudents.length, 1)
+    const w = r.weakStudents[0]
+    assert.strictEqual(w.name, '张三')
+    assert.strictEqual(w.score, 5)
+    assert.strictEqual(w.accuracy, 0.5)
+    assert.deepStrictEqual(w.wrongQs, [2])
+  })
+
+  atest('buildReport 常见错误沿用统计口径（含标准答案与错误名单）', () => {
+    const r = build()
+    const hit = r.commonErrors.filter((x) => x.indexOf('第2题') > -1)[0]
+    assert.ok(hit, '缺少第2题常见错误: ' + JSON.stringify(r.commonErrors))
+    assert.ok(hit.indexOf('标准答案「B」') > -1, hit)
+    assert.ok(hit.indexOf('张三') > -1 && hit.indexOf('缺交甲') > -1, hit)
+  })
+
+  atest('buildReport 全对：无重讲题、无薄弱学生、逐题错误率 0', () => {
+    const r = build([REPORT_ROWS[1]], [])
+    assert.deepStrictEqual(r.hardQuestions, [])
+    assert.deepStrictEqual(r.weakStudents, [])
+    assert.strictEqual(r.overall.accuracy, 1)
+    assert.ok(r.perQuestion.every((x) => x.errorRate === 0 && x.level === 'ok'))
+  })
+
+  atest('buildReport 空数据不崩：计数归零、数组为空', () => {
+    const r = build([], [])
+    assert.deepStrictEqual(r.counts, { submitted: 0, graded: 0, absent: 0, ungraded: 0, total: 0, counted: 0 })
+    assert.strictEqual(r.overall.accuracy, 0)
+    assert.strictEqual(r.overall.accuracyPercent, '0.0%')
+    assert.deepStrictEqual(r.perQuestion, [])
+    assert.deepStrictEqual(r.weakStudents, [])
+  })
+
+  atest('formatPercent 保留一位小数；formatTime 输出可读时间', () => {
+    assert.strictEqual(reportMod.formatPercent(2 / 3), '66.7%')
+    assert.strictEqual(reportMod.formatPercent(0), '0.0%')
+    assert.strictEqual(reportMod.formatPercent(1), '100.0%')
+    assert.strictEqual(reportMod.formatPercent(NaN), '—')
+    assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(reportMod.formatTime('2026-10-27T01:30:00.000Z')))
+    assert.strictEqual(reportMod.formatTime('not-a-date'), 'not-a-date')
+    assert.strictEqual(reportMod.formatTime(''), '')
+  })
+
+  atest('toTextReport 含班级/正确率/重讲题/薄弱学生/缺交', () => {
+    const txt = reportMod.toTextReport(build())
+    for (const k of ['本地测试班', '50.0%', '需重讲', '第2题', '张三', '缺交甲', '已判 2 人']) {
+      assert.ok(txt.indexOf(k) > -1, '文本报告缺少「' + k + '」\n' + txt)
+    }
+  })
+
+  atest('toCsv 表头 + 最难题目在前 + 中文标点不破坏列数', () => {
+    const lines = reportMod.toCsv(build()).split('\n')
+    assert.strictEqual(lines[0], '题号,正确人数,应答人数,错误率,处置,错误学生')
+    assert.ok(lines[1].indexOf('2,1,3,66.7%,重讲') === 0, lines[1])
+    assert.ok(lines[1].indexOf('张三 / 缺交甲') > -1, lines[1])
+    assert.ok(lines[2].indexOf('1,2,3,33.3%,关注') === 0, lines[2])
+    assert.strictEqual(lines.length, 3) // 表头 + 2 题
+  })
+
+  atest('toScoreCsv 含未提交（缺交）行且得分 0', () => {
+    const lines = reportMod.toScoreCsv(build()).split('\n')
+    assert.strictEqual(lines[0], '姓名,得分,满分,正确率,失分题')
+    const zhang = lines.filter((l) => l.indexOf('张三') === 0)[0]
+    assert.strictEqual(zhang, '张三,5,10,50.0%,2')
+    const absent = lines.filter((l) => l.indexOf('缺交甲') === 0)[0]
+    assert.strictEqual(absent, '缺交甲,0,10,0.0%,缺交')
+  })
+
+  for (const t of tests) {
+    try {
+      t.fn()
+      passed++
+      console.log('  ok  ' + t.name)
+    } catch (err) {
+      failed++
+      failures.push({ name: t.name, err })
+      console.log('  FAIL ' + t.name + ' :: ' + err.message)
+    }
+  }
+}
+
 runAsyncTests()
   .then(runGradingAsyncTests)
   .then(runGatingAsyncTests)
   .then(runProgressAsyncTests)
+  .then(runReportTests)
   .then(() => {
     console.log('\n========================================')
     console.log('通过 ' + passed + ' / ' + (passed + failed) + (failed ? '，失败 ' + failed : '，全部通过'))

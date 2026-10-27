@@ -21,6 +21,7 @@
     currentTask: null,
     grading: { running: false },
     gate: { running: false },
+    report: null,
     urlCache: {},
   }
   var seq = 0
@@ -541,6 +542,9 @@
       $('#btnGate').classList.toggle('hidden', !canRun)
       $('#btnGrade').classList.toggle('hidden', !canRun)
       $('#btnAbsent').classList.remove('hidden') // 缺交随时可核对，含出分后补记
+      // 学情报告：只要有学生出分即可查看（出分后长期可用）
+      var gradedN = students.filter(function (s) { return s.grading_status === 'graded' }).length
+      $('#btnReport').classList.toggle('hidden', !gradedN)
       if (!canRun) { setGateBtn(false); setGradeBtn(false) }
       // 答案图
       var stds = task.standard_answer_images || []
@@ -868,9 +872,141 @@
     }).then(function () {
       toast('已定稿：正确率 ' + (summary.overallAccuracy * 100).toFixed(1) + '%（' + summary.gradedCount + ' 人已判' +
         (summary.absentCount ? ' + 缺交 ' + summary.absentCount + ' 人' : '') +
-        (summary.ungradedCount ? '，另有 ' + summary.ungradedCount + ' 人未判未计入' : '') + '）')
+        (summary.ungradedCount ? '，另有 ' + summary.ungradedCount + ' 人未判未计入' : '') + '），可点「学情报告」查看')
       openTask(task.task_id)
     }).catch(function (e) { toast('定稿失败：' + (e && e.message ? e.message : e)) })
+  }
+
+  /* ---------------- 班级学情报告（P2-1） ---------------- */
+  function accClass(rate) {
+    if (rate >= 0.75) return 'ok'
+    if (rate >= 0.5) return 'warn'
+    return 'bad'
+  }
+  function reportFileName(report, suffix) {
+    var m = report.meta || {}
+    var base = (m.className || m.taskId || '学情报告') + (m.hwCount ? '_第' + m.hwCount + '次作业' : '')
+    return base.replace(/[\\/:*?"<>|\s]+/g, '_') + '_' + suffix + '.csv'
+  }
+  /** 下载文本文件（CSV 带 BOM，Excel 直接双击不乱码） */
+  function downloadText(filename, text) {
+    var blob = new Blob(['\uFEFF' + text], { type: 'text/csv;charset=utf-8' })
+    var url = URL.createObjectURL(blob)
+    var a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    setTimeout(function () { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a) }, 0)
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text)
+    }
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      var ok = false
+      try { ok = document.execCommand('copy') } catch (e) { ok = false }
+      document.body.removeChild(ta)
+      ok ? resolve() : reject(new Error('浏览器不允许剪贴板写入'))
+    })
+  }
+  function renderReport(task, students) {
+    var absent = (task.progress && task.progress.absent && task.progress.absent.names) || []
+    var report = window.GraderReport.buildReport(students, absent, {
+      taskId: task.task_id,
+      className: task.class_name,
+      hwCount: task.hw_count,
+      generatedAt: new Date().toISOString(),
+      finalizedAt: task.class_summary && task.class_summary.finalizedAt,
+    })
+    state.report = report
+    $('#reportTitle').textContent = (task.class_name || task.task_id) + ' · 学情报告'
+    var c = report.counts, o = report.overall
+    var html = '<div class="card">' +
+      '<div class="row"><h4 class="grow">概览</h4>' +
+      '<span class="muted">生成于 ' + escapeHtml(window.GraderReport.formatTime(report.meta.generatedAt)) + '</span></div>' +
+      '<div class="statgrid">' +
+      '<div class="stat ' + accClass(o.accuracy) + '"><b>' + o.accuracyPercent + '</b><span>全班正确率</span></div>' +
+      '<div class="stat"><b>' + o.avgScore + '</b><span>平均分（满分 ' + o.fullScore + '）</span></div>' +
+      '<div class="stat"><b>' + window.GraderReport.formatPercent(o.passRate) + '</b><span>及格率（≥60%）</span></div>' +
+      '<div class="stat"><b>' + c.graded + ' / ' + c.total + '</b><span>已判 / 名单人数</span></div>' +
+      '<div class="stat ' + (c.absent ? 'bad' : '') + '"><b>' + c.absent + '</b><span>缺交（按 0 分计）</span></div>' +
+      '<div class="stat ' + (c.ungraded ? 'warn' : '') + '"><b>' + c.ungraded + '</b><span>未判（不计入统计）</span></div>' +
+      '</div>' +
+      '<p class="rep-note">正确率口径：已判学生得分 ÷（已判学生满分 + 缺交学生满分），未判学生不计入；与详情页、定稿统计一致。</p>' +
+      '</div>'
+
+    if (report.hardQuestions.length) {
+      html += '<div class="card"><div class="row"><h4 class="grow">需重讲的题</h4>' +
+        '<span class="muted">错误率 ≥ 50%</span></div><ul class="rep-list">' +
+        report.hardQuestions.map(function (x) {
+          return '<li><b>第' + x.q + '题</b> 错误率 ' + window.GraderReport.formatPercent(x.errorRate) +
+            '（' + x.correctCount + '/' + x.totalCount + ' 正确）· 错：' + escapeHtml(x.wrongNames.join('、')) + '</li>'
+        }).join('') + '</ul></div>'
+    }
+
+    html += '<div class="card"><div class="row"><h4 class="grow">逐题错误率</h4>' +
+      '<span class="muted">按错误率降序</span></div>' +
+      (report.perQuestion.length
+        ? '<table class="tb" style="margin-top:8px"><thead><tr><th>题号</th><th class="num">正确/应答</th>' +
+          '<th class="num">错误率</th><th>处置</th><th>错误学生</th></tr></thead><tbody>' +
+          report.perQuestion.map(function (x) {
+            return '<tr><td>' + x.q + '</td><td class="num">' + x.correctCount + ' / ' + x.totalCount + '</td>' +
+              '<td class="num">' + window.GraderReport.formatPercent(x.errorRate) + '</td>' +
+              '<td><span class="lv ' + x.level + '">' + ({ hard: '重讲', watch: '关注', ok: '通过' }[x.level] || '') + '</span></td>' +
+              '<td>' + escapeHtml(x.wrongNames.join('、') || '—') + '</td></tr>'
+          }).join('') + '</tbody></table>'
+        : '<p class="muted" style="margin-top:6px">暂无逐题数据（还没有学生出分）。</p>') +
+      '</div>'
+
+    if (report.weakStudents.length) {
+      html += '<div class="card"><div class="row"><h4 class="grow">薄弱学生</h4>' +
+        '<span class="muted">正确率 < 60%</span></div><ul class="rep-list">' +
+        report.weakStudents.map(function (w) {
+          return '<li><b>' + escapeHtml(w.name) + '</b> ' + w.score + '/' + w.totalScore +
+            '（' + window.GraderReport.formatPercent(w.accuracy) + '）' +
+            (w.wrongQs.length ? '· 失分题：' + w.wrongQs.join('、') : '') + '</li>'
+        }).join('') + '</ul></div>'
+    }
+
+    if (report.commonErrors.length) {
+      html += '<div class="card"><h4>常见错误</h4><ul class="rep-list">' +
+        report.commonErrors.map(function (s) { return '<li>' + escapeHtml(s) + '</li>' }).join('') + '</ul></div>'
+    }
+
+    html += '<div class="card"><div class="row"><h4 class="grow">缺交名单' +
+      (c.absent ? '（' + c.absent + ' 人）' : '') + '</h4>' +
+      '<button class="btn btn-sm" id="btnReportAbsent" type="button">修改缺交</button></div>' +
+      (report.absentNames.length
+        ? '<div style="margin-top:8px">' + report.absentNames.map(function (n) {
+          return '<span class="st failed" style="margin:2px 6px 2px 0">' + escapeHtml(n) + '</span>'
+        }).join('') + '</div>'
+        : '<p class="muted" style="margin-top:6px">未标记缺交。</p>') +
+      '</div>'
+
+    $('#reportBody').innerHTML = html
+    var fix = $('#btnReportAbsent')
+    if (fix) fix.onclick = function () {
+      startAbsentFlow().then(function (sel) {
+        if (sel) openReport(task.task_id)
+      })
+    }
+  }
+  function openReport(taskId) {
+    var a = state.adapters
+    $('#reportBody').innerHTML = '<p class="muted">加载中…</p>'
+    showView('report')
+    return Promise.all([a.db.getTask(taskId), a.db.listStudents(taskId)]).then(function (rs) {
+      renderReport(rs[0], rs[1])
+    }).catch(function (e) {
+      $('#reportBody').innerHTML = '<p style="color:#b91c1c">报告生成失败：' + escapeHtml(e && e.message ? e.message : e) + '</p>'
+    })
   }
 
   /* ---------------- 确认弹窗 ---------------- */
@@ -1261,6 +1397,30 @@
       })
     }
     $('#btnRosterNav').onclick = function () { openRoster() }
+    $('#btnReport').onclick = function () {
+      if (state.currentTask) openReport(state.currentTask.task.task_id)
+    }
+    $('#btnReportBack').onclick = function () {
+      if (state.currentTask) openTask(state.currentTask.task.task_id)
+      else loadTasks()
+    }
+    $('#btnCopyReport').onclick = function () {
+      if (!state.report) return
+      copyText(window.GraderReport.toTextReport(state.report))
+        .then(function () { toast('文本报告已复制，可直接粘贴到班级群') })
+        .catch(function (e) { toast('复制失败：' + (e && e.message ? e.message : e)) })
+    }
+    $('#btnCsvQuestions').onclick = function () {
+      if (!state.report) return
+      downloadText(reportFileName(state.report, '逐题'), window.GraderReport.toCsv(state.report))
+      toast('已导出逐题 CSV')
+    }
+    $('#btnCsvScores').onclick = function () {
+      if (!state.report) return
+      downloadText(reportFileName(state.report, '成绩'), window.GraderReport.toScoreCsv(state.report))
+      toast('已导出成绩 CSV')
+    }
+    $('#btnPrintReport').onclick = function () { window.print() }
     $('#btnRosterBack').onclick = function () {
       if (state.currentTask) openTask(state.currentTask.task.task_id)
       else loadTasks()
