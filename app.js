@@ -198,7 +198,10 @@
 
   function renderStudents() {
     var box = $('#stuList')
-    if (!state.draft.students.length) { box.innerHTML = '<p class="muted">尚未添加学生。</p>'; return }
+    if (!state.draft.students.length) {
+      box.innerHTML = '<div class="empty"><b>尚未添加学生</b>填写姓名后点「＋ 添加」，或直接留空由判分识别。</div>'
+      return
+    }
     box.innerHTML = state.draft.students.map(function (st, si) {
       var namePart = st.nameImg
         ? '<div class="thumb" data-id="' + st.nameImg.id + '" data-si="' + si + '" data-kind="name">' +
@@ -206,7 +209,7 @@
           '<button class="x" data-act="del">×</button>' +
           '<button class="rot" data-act="rot">旋转' + (st.nameImg.rot ? ' ' + st.nameImg.rot + '°' : '') + '</button>' +
           '<div class="t">姓名图</div></div>'
-        : '<div class="thumb" data-si="' + si + '" data-kind="name" style="height:82px;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:12px">未传姓名图</div>'
+        : '<div class="thumb" data-si="' + si + '" data-kind="name"><div class="thumb-empty">未传姓名图</div></div>'
       var hwPart = st.hwImgs.map(function (it) {
         return '<div class="thumb" data-id="' + it.id + '" data-si="' + si + '" data-kind="hw">' +
           window.UiThumb.thumbImgHtml(it, 110, 82) +
@@ -501,17 +504,17 @@
   var STU_STATUS_TEXT = { pending: '待判分', graded: '已出分', failed: '判分失败' }
   function loadTasks(silent) {
     if (!silent) showView('tasks')
-    if (!silent) $('#taskRows').innerHTML = '<tr><td colspan="6" class="muted">加载中…</td></tr>'
+    if (!silent) $('#taskRows').innerHTML = '<tr><td colspan="6"><span class="sk w40"></span><span class="sk w80"></span></td></tr>'
     state.adapters.db.listTasks().then(function (tasks) {
       state.tasks = tasks
       if (!tasks.length) {
-        $('#taskRows').innerHTML = '<tr><td colspan="6" class="muted">暂无任务，点右上角「新建批改任务」开始。</td></tr>'
+        $('#taskRows').innerHTML = '<tr><td colspan="6"><div class="empty"><b>还没有批改任务</b>点右上角「＋ 新建批改任务」，上传标准答案与学生作业即可开始。</div></td></tr>'
         return
       }
       $('#taskRows').innerHTML = tasks.map(function (t) {
         return '<tr><td>' + escapeHtml(t.task_id) + '</td><td>' + escapeHtml(t.class_name) + '</td><td>第 ' + (t.hw_count || '-') + ' 次</td>' +
           '<td>' + (t.student_count || 0) + '</td><td>' + statusCellHtml(t) + '</td>' +
-          '<td>' + escapeHtml(t.created_at || '') + '</td>' +
+          '<td class="mono">' + escapeHtml(t.created_at || '') + '</td>' +
           '<td><button class="btn btn-sm" data-open="' + escapeHtml(t.task_id) + '">详情</button></td></tr>'
       }).join('')
       $$('#taskRows [data-open]').forEach(function (b) {
@@ -526,8 +529,9 @@
   function openTask(taskId) {
     var a = state.adapters
     $('#taskTitle').textContent = taskId
-    $('#stdImgs').innerHTML = '<span class="muted">加载中…</span>'
-    $('#stuDetail').innerHTML = '<span class="muted">加载中…</span>'
+    $('#stdImgs').innerHTML = '<span class="sk sk-card" style="width:96px;height:72px"></span>' +
+      '<span class="sk sk-card" style="width:96px;height:72px"></span>'
+    $('#stuDetail').innerHTML = '<span class="sk w60"></span><span class="sk w80"></span><span class="sk w40"></span>'
     showView('task')
     Promise.all([a.db.getTask(taskId), a.db.listStudents(taskId)]).then(function (rs) {
       var task = rs[0], students = rs[1]
@@ -548,7 +552,7 @@
       if (!canRun) { setGateBtn(false); setGradeBtn(false) }
       // 答案图
       var stds = task.standard_answer_images || []
-      if (!stds.length) { $('#stdImgs').innerHTML = '<span class="muted">无标准答案图</span>'; return }
+      if (!stds.length) { $('#stdImgs').innerHTML = '<span class="muted">未上传标准答案图</span>'; return }
       $('#stdImgs').innerHTML = stds.map(function (s) { return '<img data-src="' + escapeHtml(s.path) + '" alt="">' }).join('')
       $$('#stdImgs img').forEach(function (img) {
         Promise.resolve(a.storage.imageUrl(img.getAttribute('data-src'))).then(function (u) { if (u) img.src = u }).catch(function () {})
@@ -559,8 +563,8 @@
         var nameImg = s.name_image_path ? '<img data-src="' + escapeHtml(s.name_image_path) + '" alt="">' : ''
         var errPart = s.error_summary ? '<div class="grade-err">' + escapeHtml(s.error_summary) + '</div>' : ''
         return '<div class="stu" data-idx="' + s.idx + '"><h5>' + stuHeadHtml(s) +
-          '</h5><div class="imgbox"><figure>' + (nameImg || '<span class="muted">无姓名图</span>') + '<figcaption>姓名图</figcaption></figure>' +
-          '<figure style="width:auto;flex:1"><div class="imgs">' + (imgs || '<span class="muted">无作业图</span>') + '</div><figcaption>作业图（' + (s.homework_image_paths || []).length + ' 张）</figcaption></figure></div>' + errPart + '</div>'
+          '</h5><div class="imgbox"><figure>' + (nameImg || '<div class="thumb-empty" style="width:110px;height:84px">无姓名图</div>') + '<figcaption>姓名图</figcaption></figure>' +
+          '<figure style="width:auto;flex:1"><div class="imgs">' + (imgs || '<div class="thumb-empty" style="width:110px;height:84px">无作业图</div>') + '</div><figcaption>作业图（' + (s.homework_image_paths || []).length + ' 张）</figcaption></figure></div>' + errPart + '</div>'
       }).join('')
       $$('#stuDetail img[data-src]').forEach(function (img) {
         Promise.resolve(a.storage.imageUrl(img.getAttribute('data-src'))).then(function (u) { if (u) img.src = u }).catch(function () {})
