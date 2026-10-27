@@ -203,7 +203,8 @@ def main():
                 continue
             st, _, _ = req('GET', '/' + s, headers=AUTH)
             if s == 'config/publicConfig.js':
-                check('脚本 %s 自部署 404（设计内）' % s, st == 404, st)
+                # 云模式真值文件：存在则 200（已配置云模式），缺失则 404（selfhost 设计内）
+                check('脚本 %s 存在 200 / 缺失 404（设计内）' % s, st in (200, 404), st)
             else:
                 check('脚本可伺服 %s' % s, st == 200, st)
 
