@@ -84,6 +84,19 @@
   }
 
   /**
+   * 存储路径 → dataURL：先经 adapters.storage.imageUrl 解析
+   * （云=签名 URL / 自部署=/api/files/…），无 storage 适配器（纯单测）时用路径本身。
+   * fetchImpl 默认浏览器实现；判分与闸门共用，避免两处取图逻辑漂移。
+   */
+  async function imageToDataUrl(adapters, path, fetchImpl) {
+    const fetchFn = fetchImpl || defaultFetchDataUrl
+    const url = (adapters && adapters.storage && typeof adapters.storage.imageUrl === 'function')
+      ? await adapters.storage.imageUrl(path)
+      : path
+    return await fetchFn(url)
+  }
+
+  /**
    * 生成 worker 的 deps.gradeStudent。
    * ctx = {adapters, task, expectedQuestions, expectedTotal, model, fetchImageAsDataUrl,
    *        prompt, validate, now, onStage, onDelta}
@@ -105,12 +118,7 @@
       const images = []
       for (const p of paths) {
         if (ctx.onStage) ctx.onStage(student, 'fetch', p)
-        // 存储路径 → 可 fetch 的 URL：优先走适配器（云=签名 URL / 自部署=/api/files/…）；
-        // 无 storage 适配器时（纯单测）退化为路径本身
-        const url = (ctx.adapters && ctx.adapters.storage && typeof ctx.adapters.storage.imageUrl === 'function')
-          ? await ctx.adapters.storage.imageUrl(p)
-          : p
-        images.push({ kind: 'dataurl', url: await fetchDataUrl(url) })
+        images.push({ kind: 'dataurl', url: await imageToDataUrl(ctx.adapters, p, fetchDataUrl) })
       }
       if (ctx.onStage) ctx.onStage(student, 'llm')
       if (!modelPromise) {
@@ -190,5 +198,8 @@
     studentPatchFromResult,
     studentPatchFromError,
     toWorkerStudents,
+    imageToDataUrl,
+    defaultFetchDataUrl,
+    pickModel,
   }
 })
