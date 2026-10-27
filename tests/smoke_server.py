@@ -208,6 +208,16 @@ def main():
             else:
                 check('脚本可伺服 %s' % s, st == 200, st)
 
+        print('\n== 冒烟：静态资源边界 ==')
+        # 改为「扩展名放行 + 敏感目录拒绝」后，必须确认数据与源码不会外泄
+        for p in ('data/app.db', 'server/app.py', 'tests/smoke_server.py', 'README.md',
+                  'views/absent.js', 'views/nope.js'):
+            st, _, _ = req('GET', '/' + p, headers=AUTH)
+            if p.startswith('views/'):
+                check('前端新目录可伺服 %s' % p, st == 200 if 'nope' not in p else 404, st)
+            else:
+                check('敏感路径被拒 %s → 404' % p, st == 404, st)
+
         print('\n== 冒烟：登出与未登录 ==')
         s, _, _ = req('DELETE', '/api/session', headers=AUTH)
         check('登出 204', s == 204, s)

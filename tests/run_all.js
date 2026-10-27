@@ -463,7 +463,8 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js', 'ui/thumb.js', 'config.js', 'app.js']
+  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js',
+  'ui/thumb.js', 'views/absent.js', 'views/review.js', 'views/report.js', 'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
   const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
@@ -1111,6 +1112,33 @@ async function runGradingAsyncTests() {
     }
   }
 }
+
+/* ================= 视图模块契约（views/，P2-2 拆分后） ================= */
+section('views/（视图模块契约）')
+
+test('三个视图模块暴露 app.js 依赖的 API', () => {
+  const absent = require(path.join(ROOT, 'views', 'absent.js'))
+  const review = require(path.join(ROOT, 'views', 'review.js'))
+  const report = require(path.join(ROOT, 'views', 'report.js'))
+  for (const fn of ['init', 'bind', 'render', 'startAbsentFlow', 'maybeConfirmAbsent']) {
+    assert.strictEqual(typeof absent[fn], 'function', 'AbsentView 缺 ' + fn)
+  }
+  for (const fn of ['init', 'render', 'finalize', 'patchFrom']) {
+    assert.strictEqual(typeof review[fn], 'function', 'ReviewView 缺 ' + fn)
+  }
+  for (const fn of ['init', 'bind', 'render', 'open']) {
+    assert.strictEqual(typeof report[fn], 'function', 'ReportView 缺 ' + fn)
+  }
+})
+test('视图模块未 init 时调用渲染会明确报错（不静默失败）', () => {
+  const review = require(path.join(ROOT, 'views', 'review.js'))
+  assert.throws(() => review.render({}, []), /未初始化/)
+})
+test('视图模块 init 返回自身 API（可链式 init(...).bind()）', () => {
+  const report = require(path.join(ROOT, 'views', 'report.js'))
+  const host = { $: () => null }
+  assert.strictEqual(report.init(host), report)
+})
 
 /* ================= 班级学情报告（P2-1） ================= */
 // 夹具：2 人已判（张三 5/10、李四 10/10）+ 1 人未判 + 1 人缺交（按 0 分计入分母）

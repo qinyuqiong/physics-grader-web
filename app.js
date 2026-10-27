@@ -534,8 +534,8 @@
       state.currentTask = { task: task, students: students }
       setTaskStatusUi(task.status)
       renderGateResult(task)
-      renderAbsent(task, students)
-      renderReview(task, students)
+      window.AbsentView.render(task, students)
+      window.ReviewView.render(task, students)
       renderTaskProgress(task)
       if (task.status === 'grading') startDetailPoll(taskId) // 刷新/重入后跟踪进度
       var canRun = task.status !== 'graded'
@@ -581,432 +581,24 @@
     })
   }
 
-  /* ---------------- 名册与缺交（M2 / P1-4） ---------------- */
-  function updateRosterCount() {
-    var names = window.GraderRoster.parseNames($('#rosterNames').value)
-    $('#rosterCount').textContent = names.length ? names.length + ' 人' : '空'
-  }
-  function loadRosterIntoForm(key) {
-    if (!key) { $('#rosterNames').value = ''; updateRosterCount(); return Promise.resolve() }
-    return state.adapters.db.getRoster(key).then(function (names) {
-      // 用户正在编辑姓名时不要覆盖（切班级的异步载入可能晚于输入）
-      if (document.activeElement === $('#rosterNames')) return
-      $('#rosterNames').value = (names || []).join('\n')
-      updateRosterCount()
-    }).catch(function (e) { toast('读取名册失败：' + (e && e.message ? e.message : e)) })
-  }
-  function openRoster(classKey) {
-    var key = classKey
-    if (!key && state.currentTask) key = state.currentTask.task.class_key || state.currentTask.task.class_name || ''
-    if (!key && state.tasks && state.tasks.length) key = state.tasks[0].class_key || ''
-    $('#rosterClass').value = key || ''
-    $('#rosterNames').value = ''
-    updateRosterCount()
-    showView('roster')
-    if (!key) return
-    loadRosterIntoForm(key)
-  }
-  function saveRoster() {
-    var key = $('#rosterClass').value.trim()
-    if (!key) { toast('请填写班级名称'); return }
-    var names = window.GraderRoster.parseNames($('#rosterNames').value)
-    state.adapters.db.saveRosterNames(key, names).then(function (saved) {
-      toast('名册已保存：' + (saved || names).length + ' 人')
-      updateRosterCount()
-    }).catch(function (e) { toast('保存失败：' + (e && e.message ? e.message : e)) })
-  }
-  /** 缺交勾选弹窗：返回选中姓名数组；取消返回 null */
-  function absentModal(candidates, rosterCount, existing) {
-    return new Promise(function (resolve) {
-      var m = $('#modal')
-      $('#modalTitle').textContent = '缺交确认'
-      var rows = candidates.map(function (n, i) {
-        var checked = existing.length === 0 || existing.indexOf(n) > -1
-        return '<label style="display:flex;gap:8px;align-items:center;margin:6px 0;font-size:13px">' +
-          '<input type="checkbox" data-absent="' + i + '"' + (checked ? ' checked' : '') + '>' + escapeHtml(n) + '</label>'
-      }).join('')
-      $('#modalBody').innerHTML = '<p class="muted">名册 ' + rosterCount + ' 人，以下学生未出现在本次任务中' +
-        '（勾选＝按缺交 0 分计入统计）：</p>' +
-        '<div style="max-height:45vh;overflow:auto;margin-top:8px">' + (rows || '<p class="muted">无</p>') + '</div>'
-      m.classList.remove('hidden')
-      function done(v) {
-        m.classList.add('hidden')
-        m.onclick = null
-        $('#modalOk').onclick = null
-        $('#modalCancel').onclick = null
-        resolve(v)
-      }
-      $('#modalOk').onclick = function () {
-        var selected = []
-        $$('#modalBody [data-absent]').forEach(function (cb) {
-          if (cb.checked) selected.push(candidates[+cb.getAttribute('data-absent')])
-        })
-        done(selected)
-      }
-      $('#modalCancel').onclick = function () { done(null) }
-      m.onclick = function (e) { if (e.target === m) done(null) }
-    })
-  }
-  /** 缺交确认流程：读名册 → 勾选 → 落 task.progress.absent */
-  function startAbsentFlow(opts) {
-    opts = opts || {}
-    var cur = state.currentTask
-    if (!cur) return Promise.resolve(null)
-    var task = cur.task
-    var key = task.class_key || task.class_name || ''
-    var existing = (task.progress && task.progress.absent && task.progress.absent.names) || []
-    return state.adapters.db.getRoster(key).then(function (roster) {
-      var names = roster || []
-      if (!names.length) {
-        if (opts.silent) return null
-        return confirmModal('尚未维护名册', '<p>班级「' + escapeHtml(key) + '」还没有名册，无法判断缺交。</p>' +
-          '<p class="muted">可先到「名册」页粘贴学生名单。</p>')
-          .then(function (ok) { if (ok) openRoster(key); return null })
-      }
-      var list = window.GraderRoster.absentCandidates(names, cur.students)
-      existing.forEach(function (n) { if (list.indexOf(n) < 0) list.push(n) })
-      if (!list.length) {
-        if (!opts.silent) toast('名册内学生均已提交，无缺交')
-        return null
-      }
-      return absentModal(list, names.length, existing)
-    }).then(function (selected) {
-      if (!selected) return null
-      var merged = window.GraderProgress.mergeProgress(task.progress || {}, 'absent', {
-        names: selected, at: new Date().toISOString(),
-      })
-      return state.adapters.db.updateTask(task.task_id, { progress: merged }).then(function () {
-        task.progress = merged
-        state.currentTask.task.progress = merged
-        toast(selected.length ? '已记录缺交 ' + selected.length + ' 人' : '已清空缺交标记')
-        return selected
-      })
-    })
-  }
-  /** 判分前自动核对缺交：仅首次、有名册且有候选时弹窗；取消不影响判分 */
-  function maybeConfirmAbsent(task, students) {
-    var absent = task.progress && task.progress.absent && task.progress.absent.names
-    if (absent && absent.length) return Promise.resolve(null)
-    var key = task.class_key || task.class_name || ''
-    return state.adapters.db.getRoster(key).then(function (roster) {
-      var cands = window.GraderRoster.absentCandidates(roster || [], students)
-      if (!cands.length) return null
-      return startAbsentFlow({ silent: true })
-    }).catch(function () { return null })
-  }
-  /** 详情页：缺交名单 + 含缺交的全班正确率 */
-  function renderAbsent(task, students) {
-    var box = $('#absentBox')
-    if (!box) return
-    var absent = (task.progress && task.progress.absent && task.progress.absent.names) || []
-    var html = '<div class="row"><h4 class="grow">缺交名单' + (absent.length ? '（' + absent.length + ' 人）' : '') + '</h4>' +
-      '<button class="btn btn-sm" id="btnRosterLink" type="button">管理名册</button></div>'
-    if (absent.length) {
-      html += '<div style="margin-top:8px">' + absent.map(function (n) {
-        return '<span class="st failed" style="margin:2px 6px 2px 0">' + escapeHtml(n) + '</span>'
-      }).join('') + '</div>'
-    } else {
-      html += '<p class="muted" style="margin-top:6px">未标记缺交。点「缺交确认」按名册核对，缺交按 0 分计入全班统计。</p>'
+  /* ---------------- 视图模块接线（P2-2：名册/复核/报告已拆到 views/） ---------------- */
+  var viewsReady = false
+  function initViews() {
+    if (viewsReady) return
+    viewsReady = true
+    var host = {
+      $: $, $$: $$, escapeHtml: escapeHtml, toast: toast,
+      showView: showView, confirmModal: confirmModal,
+      db: function () { return state.adapters.db },
+      currentTask: function () { return state.currentTask },
+      tasks: function () { return state.tasks },
+      openTask: openTask,
+      loadTasks: loadTasks,
+      startAbsentFlow: function (opts) { return window.AbsentView.startAbsentFlow(opts) },
     }
-    var graded = (students || []).filter(function (s) { return s.grading_status === 'graded' })
-    if (graded.length) {
-      var sum = window.GraderStats.summaryFromRows(graded, absent)
-      html += '<p style="margin-top:10px">全班正确率 <b>' + (sum.overallAccuracy * 100).toFixed(1) + '%</b>' +
-        '<span class="muted">（' + graded.length + ' 人已判' + (absent.length ? ' + 缺交 ' + absent.length + ' 人按 0 分计' : '') + '）</span></p>'
-    }
-    box.innerHTML = html
-    box.classList.remove('hidden')
-    var link = $('#btnRosterLink')
-    if (link) link.onclick = function () { openRoster(task.class_key || task.class_name || '') }
-  }
-
-  /* ---------------- 人工复核（M5 / P1-5） ---------------- */
-  function reviewBadgesHtml(student) {
-    return window.GraderReview.reviewReasons(student).map(function (r) {
-      return '<span class="st matching_failed" style="margin-right:4px">' + escapeHtml(r.label) + '</span>'
-    }).join('')
-  }
-  function renderReview(task, students) {
-    var box = $('#reviewBox')
-    if (!box) return
-    var list = window.GraderReview.reviewList(students)
-    var canFinalize = task.status === 'review' || task.status === 'graded'
-    var html = '<div class="row"><h4 class="grow">人工复核' + (list.length ? '（' + list.length + ' 人）' : '') + '</h4>' +
-      (canFinalize ? '<button class="btn btn-sm btn-primary" id="btnFinalize" type="button">定稿并写入班级统计</button>' : '') +
-      '</div>'
-    if (!list.length) {
-      html += '<p class="muted" style="margin-top:6px">无需复核：全部学生均已出分且姓名置信度高。</p>'
-    } else {
-      html += list.map(function (s) {
-        return '<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed #e5e7eb">' +
-          '<span style="min-width:110px">' + s.idx + '. ' + escapeHtml(s.name || '（待识别）') + '</span>' +
-          '<span class="grow">' + reviewBadgesHtml(s) + '</span>' +
-          '<span class="muted">得分 ' + (s.score == null ? '-' : s.score) + ' / ' + (s.total_score == null ? '?' : s.total_score) + '</span>' +
-          '<button class="btn btn-sm" data-review="' + s.idx + '" type="button">改分 / 确认姓名</button></div>'
-      }).join('')
-    }
-    box.innerHTML = html
-    box.classList.remove('hidden')
-    $$('#reviewBox [data-review]').forEach(function (b) {
-      b.onclick = function () {
-        var idx = +b.getAttribute('data-review')
-        var st = (state.currentTask ? state.currentTask.students : []).filter(function (x) { return x.idx === idx })[0]
-        if (!st) return
-        openReviewModal(st).then(function (payload) {
-          if (!payload) return
-          state.adapters.db.updateStudent(task.task_id, idx, reviewPatch(st, payload)).then(function () {
-            toast('已保存复核结果')
-            openTask(task.task_id)
-          }).catch(function (e) { toast('保存失败：' + (e && e.message ? e.message : e)) })
-        })
-      }
-    })
-    var fin = $('#btnFinalize')
-    if (fin) fin.onclick = finalizeTask
-  }
-  /** 复核结果 → students 更新 patch（人工确认后清除待确认标记） */
-  function reviewPatch(student, payload) {
-    var patch = { name_confidence: 'high' }
-    var name = payload.name == null ? '' : String(payload.name).trim()
-    if (name) patch.name = name
-    if (payload.result) {
-      patch.score = payload.result.score
-      patch.total_score = payload.result.totalScore == null ? student.total_score : payload.result.totalScore
-      patch.grading_result = payload.result
-      patch.grading_status = 'graded'
-      patch.summary = payload.result.summary || ''
-      patch.graded_at = new Date().toISOString()
-      patch.error_summary = null
-    } else if (payload.score != null) {
-      patch.score = payload.score
-      if (payload.totalScore != null) patch.total_score = payload.totalScore
-      patch.grading_status = 'graded'
-      patch.graded_at = new Date().toISOString()
-      patch.error_summary = null
-    }
-    return patch
-  }
-  /** 改分弹窗：逐题对错/得分编辑（无逐题明细时改为手工录总分） */
-  function openReviewModal(student) {
-    return new Promise(function (resolve) {
-      var result = student.grading_result || {}
-      var qs = Array.isArray(result.questions) ? result.questions : []
-      var m = $('#modal')
-      $('#modalTitle').textContent = '改分 · ' + (student.name || ('第 ' + student.idx + ' 位'))
-      var body = '<label>姓名</label>' +
-        '<input type="text" id="rvName" value="' + escapeHtml(student.name || '') + '" placeholder="（待识别）" style="max-width:220px">'
-      if (qs.length) {
-        body += '<table class="tb" style="margin-top:10px"><thead><tr><th>题</th><th>学生答案</th><th>标准答案</th>' +
-          '<th style="width:46px">对</th><th style="width:90px">得分</th></tr></thead><tbody>' +
-          qs.map(function (q, i) {
-            return '<tr><td>' + escapeHtml(String(q.q)) + '</td>' +
-              '<td>' + escapeHtml(q.studentAnswer || '') + '</td>' +
-              '<td>' + escapeHtml(q.standardAnswer || '') + '</td>' +
-              '<td style="text-align:center"><input type="checkbox" data-rv-correct="' + i + '"' + (q.correct ? ' checked' : '') + '></td>' +
-              '<td><input type="number" step="0.5" min="0" style="width:72px" data-rv-score="' + i + '" value="' + (Number(q.score) || 0) + '"></td></tr>'
-          }).join('') + '</tbody></table>' +
-          '<p style="margin-top:8px">总分：<b id="rvTotal">' + (Number(result.score) || 0) + '</b> / ' +
-          (student.total_score == null ? '?' : student.total_score) + '</p>'
-      } else {
-        body += '<p class="muted" style="margin-top:10px">无逐题明细（判分失败或未返回题目），可手工录入总分。</p>' +
-          '<div class="row" style="margin-top:6px"><span>得分</span>' +
-          '<input type="number" step="0.5" min="0" id="rvScore" value="' + (student.score == null ? 0 : student.score) + '" style="width:90px">' +
-          '<span>满分</span>' +
-          '<input type="number" step="0.5" min="0" id="rvTotalScore" value="' + (student.total_score == null ? 10 : student.total_score) + '" style="width:90px"></div>'
-      }
-      $('#modalBody').innerHTML = body
-      m.classList.remove('hidden')
-      if (qs.length) {
-        var recompute = function () {
-          var sum = 0
-          $$('#modalBody [data-rv-score]').forEach(function (x) { sum += Number(x.value) || 0 })
-          $('#rvTotal').textContent = sum
-        }
-        $$('#modalBody [data-rv-score]').forEach(function (x) { x.oninput = recompute })
-        $$('#modalBody [data-rv-correct]').forEach(function (c) {
-          c.onchange = function () {
-            var i = c.getAttribute('data-rv-correct')
-            var inp = $('#modalBody [data-rv-score="' + i + '"]')
-            if (c.checked && inp && Number(inp.value) === 0) { inp.value = '1'; recompute() }
-          }
-        })
-      }
-      function done(v) {
-        m.classList.add('hidden')
-        m.onclick = null
-        $('#modalOk').onclick = null
-        $('#modalCancel').onclick = null
-        resolve(v)
-      }
-      $('#modalOk').onclick = function () {
-        var name = $('#rvName') ? $('#rvName').value : ''
-        if (qs.length) {
-          var edits = []
-          $$('#modalBody [data-rv-score]').forEach(function (inp) {
-            var i = +inp.getAttribute('data-rv-score')
-            var cb = $('#modalBody [data-rv-correct="' + i + '"]')
-            edits[i] = { score: Number(inp.value) || 0, correct: cb ? cb.checked : undefined }
-          })
-          done({ name: name, result: window.GraderReview.applyQuestionScores(result, edits) })
-        } else {
-          done({
-            name: name,
-            score: Number($('#rvScore').value) || 0,
-            totalScore: Number($('#rvTotalScore').value) || 0,
-          })
-        }
-      }
-      $('#modalCancel').onclick = function () { done(null) }
-      m.onclick = function (e) { if (e.target === m) done(null) }
-    })
-  }
-  /** 定稿：写 class_summary（含缺交）+ status=graded */
-  function finalizeTask() {
-    var cur = state.currentTask
-    if (!cur) return
-    var task = cur.task
-    var absent = (task.progress && task.progress.absent && task.progress.absent.names) || []
-    var summary = window.GraderReview.classSummary(cur.students, absent, new Date().toISOString())
-    state.adapters.db.updateTask(task.task_id, {
-      status: 'graded', class_summary: summary, graded_at: new Date().toISOString(),
-    }).then(function () {
-      toast('已定稿：正确率 ' + (summary.overallAccuracy * 100).toFixed(1) + '%（' + summary.gradedCount + ' 人已判' +
-        (summary.absentCount ? ' + 缺交 ' + summary.absentCount + ' 人' : '') +
-        (summary.ungradedCount ? '，另有 ' + summary.ungradedCount + ' 人未判未计入' : '') + '），可点「学情报告」查看')
-      openTask(task.task_id)
-    }).catch(function (e) { toast('定稿失败：' + (e && e.message ? e.message : e)) })
-  }
-
-  /* ---------------- 班级学情报告（P2-1） ---------------- */
-  function accClass(rate) {
-    if (rate >= 0.75) return 'ok'
-    if (rate >= 0.5) return 'warn'
-    return 'bad'
-  }
-  function reportFileName(report, suffix) {
-    var m = report.meta || {}
-    var base = (m.className || m.taskId || '学情报告') + (m.hwCount ? '_第' + m.hwCount + '次作业' : '')
-    return base.replace(/[\\/:*?"<>|\s]+/g, '_') + '_' + suffix + '.csv'
-  }
-  /** 下载文本文件（CSV 带 BOM，Excel 直接双击不乱码） */
-  function downloadText(filename, text) {
-    var blob = new Blob(['\uFEFF' + text], { type: 'text/csv;charset=utf-8' })
-    var url = URL.createObjectURL(blob)
-    var a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    setTimeout(function () { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a) }, 0)
-  }
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text)
-    }
-    return new Promise(function (resolve, reject) {
-      var ta = document.createElement('textarea')
-      ta.value = text
-      ta.style.position = 'fixed'
-      ta.style.opacity = '0'
-      document.body.appendChild(ta)
-      ta.select()
-      var ok = false
-      try { ok = document.execCommand('copy') } catch (e) { ok = false }
-      document.body.removeChild(ta)
-      ok ? resolve() : reject(new Error('浏览器不允许剪贴板写入'))
-    })
-  }
-  function renderReport(task, students) {
-    var absent = (task.progress && task.progress.absent && task.progress.absent.names) || []
-    var report = window.GraderReport.buildReport(students, absent, {
-      taskId: task.task_id,
-      className: task.class_name,
-      hwCount: task.hw_count,
-      generatedAt: new Date().toISOString(),
-      finalizedAt: task.class_summary && task.class_summary.finalizedAt,
-    })
-    state.report = report
-    $('#reportTitle').textContent = (task.class_name || task.task_id) + ' · 学情报告'
-    var c = report.counts, o = report.overall
-    var html = '<div class="card">' +
-      '<div class="row"><h4 class="grow">概览</h4>' +
-      '<span class="muted">生成于 ' + escapeHtml(window.GraderReport.formatTime(report.meta.generatedAt)) + '</span></div>' +
-      '<div class="statgrid">' +
-      '<div class="stat ' + accClass(o.accuracy) + '"><b>' + o.accuracyPercent + '</b><span>全班正确率</span></div>' +
-      '<div class="stat"><b>' + o.avgScore + '</b><span>平均分（满分 ' + o.fullScore + '）</span></div>' +
-      '<div class="stat"><b>' + window.GraderReport.formatPercent(o.passRate) + '</b><span>及格率（≥60%）</span></div>' +
-      '<div class="stat"><b>' + c.graded + ' / ' + c.total + '</b><span>已判 / 名单人数</span></div>' +
-      '<div class="stat ' + (c.absent ? 'bad' : '') + '"><b>' + c.absent + '</b><span>缺交（按 0 分计）</span></div>' +
-      '<div class="stat ' + (c.ungraded ? 'warn' : '') + '"><b>' + c.ungraded + '</b><span>未判（不计入统计）</span></div>' +
-      '</div>' +
-      '<p class="rep-note">正确率口径：已判学生得分 ÷（已判学生满分 + 缺交学生满分），未判学生不计入；与详情页、定稿统计一致。</p>' +
-      '</div>'
-
-    if (report.hardQuestions.length) {
-      html += '<div class="card"><div class="row"><h4 class="grow">需重讲的题</h4>' +
-        '<span class="muted">错误率 ≥ 50%</span></div><ul class="rep-list">' +
-        report.hardQuestions.map(function (x) {
-          return '<li><b>第' + x.q + '题</b> 错误率 ' + window.GraderReport.formatPercent(x.errorRate) +
-            '（' + x.correctCount + '/' + x.totalCount + ' 正确）· 错：' + escapeHtml(x.wrongNames.join('、')) + '</li>'
-        }).join('') + '</ul></div>'
-    }
-
-    html += '<div class="card"><div class="row"><h4 class="grow">逐题错误率</h4>' +
-      '<span class="muted">按错误率降序</span></div>' +
-      (report.perQuestion.length
-        ? '<table class="tb" style="margin-top:8px"><thead><tr><th>题号</th><th class="num">正确/应答</th>' +
-          '<th class="num">错误率</th><th>处置</th><th>错误学生</th></tr></thead><tbody>' +
-          report.perQuestion.map(function (x) {
-            return '<tr><td>' + x.q + '</td><td class="num">' + x.correctCount + ' / ' + x.totalCount + '</td>' +
-              '<td class="num">' + window.GraderReport.formatPercent(x.errorRate) + '</td>' +
-              '<td><span class="lv ' + x.level + '">' + ({ hard: '重讲', watch: '关注', ok: '通过' }[x.level] || '') + '</span></td>' +
-              '<td>' + escapeHtml(x.wrongNames.join('、') || '—') + '</td></tr>'
-          }).join('') + '</tbody></table>'
-        : '<p class="muted" style="margin-top:6px">暂无逐题数据（还没有学生出分）。</p>') +
-      '</div>'
-
-    if (report.weakStudents.length) {
-      html += '<div class="card"><div class="row"><h4 class="grow">薄弱学生</h4>' +
-        '<span class="muted">正确率 < 60%</span></div><ul class="rep-list">' +
-        report.weakStudents.map(function (w) {
-          return '<li><b>' + escapeHtml(w.name) + '</b> ' + w.score + '/' + w.totalScore +
-            '（' + window.GraderReport.formatPercent(w.accuracy) + '）' +
-            (w.wrongQs.length ? '· 失分题：' + w.wrongQs.join('、') : '') + '</li>'
-        }).join('') + '</ul></div>'
-    }
-
-    if (report.commonErrors.length) {
-      html += '<div class="card"><h4>常见错误</h4><ul class="rep-list">' +
-        report.commonErrors.map(function (s) { return '<li>' + escapeHtml(s) + '</li>' }).join('') + '</ul></div>'
-    }
-
-    html += '<div class="card"><div class="row"><h4 class="grow">缺交名单' +
-      (c.absent ? '（' + c.absent + ' 人）' : '') + '</h4>' +
-      '<button class="btn btn-sm" id="btnReportAbsent" type="button">修改缺交</button></div>' +
-      (report.absentNames.length
-        ? '<div style="margin-top:8px">' + report.absentNames.map(function (n) {
-          return '<span class="st failed" style="margin:2px 6px 2px 0">' + escapeHtml(n) + '</span>'
-        }).join('') + '</div>'
-        : '<p class="muted" style="margin-top:6px">未标记缺交。</p>') +
-      '</div>'
-
-    $('#reportBody').innerHTML = html
-    var fix = $('#btnReportAbsent')
-    if (fix) fix.onclick = function () {
-      startAbsentFlow().then(function (sel) {
-        if (sel) openReport(task.task_id)
-      })
-    }
-  }
-  function openReport(taskId) {
-    var a = state.adapters
-    $('#reportBody').innerHTML = '<p class="muted">加载中…</p>'
-    showView('report')
-    return Promise.all([a.db.getTask(taskId), a.db.listStudents(taskId)]).then(function (rs) {
-      renderReport(rs[0], rs[1])
-    }).catch(function (e) {
-      $('#reportBody').innerHTML = '<p style="color:#b91c1c">报告生成失败：' + escapeHtml(e && e.message ? e.message : e) + '</p>'
-    })
+    window.AbsentView.init(host).bind()
+    window.ReviewView.init(host)
+    window.ReportView.init(host).bind()
   }
 
   /* ---------------- 确认弹窗 ---------------- */
@@ -1189,10 +781,10 @@
           '<p class="muted">标准答案图可能与本次试卷不匹配。仍要按当前答案判分吗？</p>'
         return confirmModal('答案校验未通过', body).then(function (ok) {
           if (!ok) { var e = new Error('已取消判分'); e.cancelled = true; throw e }
-          return maybeConfirmAbsent(task, cur.students).then(function () { return pickModelId(a) })
+          return window.AbsentView.maybeConfirmAbsent(task, cur.students).then(function () { return pickModelId(a) })
         })
       }
-      return maybeConfirmAbsent(task, cur.students).then(function () { return pickModelId(a) })
+      return window.AbsentView.maybeConfirmAbsent(task, cur.students).then(function () { return pickModelId(a) })
     }).then(function (modelId) {
       a.db.updateTask(task.task_id, { status: 'grading' }).catch(function () {})
       setTaskStatusUi('grading') // 实时反馈：阶段条/徽标立即切到判分中
@@ -1332,6 +924,7 @@
 
   /* ---------------- 启动 ---------------- */
   function boot() {
+    initViews()
     try {
       state.adapters = window.getAdapters()
       state.mode = window.APP_MODE
@@ -1391,44 +984,6 @@
     $('#btnBackTasks').onclick = function () { loadTasks() }
     $('#btnGate').onclick = startGate
     $('#btnGrade').onclick = startGrading
-    $('#btnAbsent').onclick = function () {
-      startAbsentFlow().then(function (sel) {
-        if (sel && state.currentTask) openTask(state.currentTask.task.task_id)
-      })
-    }
-    $('#btnRosterNav').onclick = function () { openRoster() }
-    $('#btnReport').onclick = function () {
-      if (state.currentTask) openReport(state.currentTask.task.task_id)
-    }
-    $('#btnReportBack').onclick = function () {
-      if (state.currentTask) openTask(state.currentTask.task.task_id)
-      else loadTasks()
-    }
-    $('#btnCopyReport').onclick = function () {
-      if (!state.report) return
-      copyText(window.GraderReport.toTextReport(state.report))
-        .then(function () { toast('文本报告已复制，可直接粘贴到班级群') })
-        .catch(function (e) { toast('复制失败：' + (e && e.message ? e.message : e)) })
-    }
-    $('#btnCsvQuestions').onclick = function () {
-      if (!state.report) return
-      downloadText(reportFileName(state.report, '逐题'), window.GraderReport.toCsv(state.report))
-      toast('已导出逐题 CSV')
-    }
-    $('#btnCsvScores').onclick = function () {
-      if (!state.report) return
-      downloadText(reportFileName(state.report, '成绩'), window.GraderReport.toScoreCsv(state.report))
-      toast('已导出成绩 CSV')
-    }
-    $('#btnPrintReport').onclick = function () { window.print() }
-    $('#btnRosterBack').onclick = function () {
-      if (state.currentTask) openTask(state.currentTask.task.task_id)
-      else loadTasks()
-    }
-    $('#btnSaveRoster').onclick = saveRoster
-    $('#rosterNames').oninput = updateRosterCount
-    // 切换班级名时重新载入该班名册，避免把 A 班名单存进 B 班
-    $('#rosterClass').onchange = function () { loadRosterIntoForm($('#rosterClass').value.trim()) }
     renderStd()
     renderStudents()
   }

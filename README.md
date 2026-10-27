@@ -18,15 +18,17 @@
 | 路径 | 用途 |
 | --- | --- |
 | `index.html` | 单页应用入口（无构建，含登录/上传向导/任务列表/任务详情四视图） |
-| `app.js` | 应用逻辑：向导、压缩旋转、并行上传、任务管线、详情渲染 |
+| `app.js` | 应用主控：向导、压缩旋转、并行上传、任务管线、闸门/判分编排、登录与启动（视图已拆至 `views/`，993 行） |
 | `config.js` | 模式开关 + 各适配器配置（`MODE = 'cloud' \| 'selfhost'`） |
 | `config/publicConfig.js` | 云模式真值（endpoint/publishableKey 等，已 ignore；模板见 `publicConfig.example.js`） |
 | `adapters/` | `index.js` 惰性入口 + `cloud.js`（SDK 直连）+ `local.js`（fetch 本地服务） |
 | `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径+含缺交汇总）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判，每生完成即落库）/ `grading`（判分引擎）/ `gating`（答案匹配闸门）/ `progress`（进度落库与刷新恢复）/ `roster`（名册解析与缺交候选）/ `review`（人工复核与定稿，P1-5）/ `report`（学情报告与导出：概览/逐题错误率/薄弱学生/文本·CSV，P2-1） |
 | `ui/` | 界面纯函数：`thumb.js`（缩略图旋转/宽高比补偿，可单测） |
+| `views/` | 视图模块（P2-2 从 app.js 拆出，`init(host)` 显式注入依赖）：`absent`（名册与缺交）/ `review`（人工复核与定稿）/ `report`（学情报告与导出） |
 | `server/` | 自部署模式 Python 单端口服务（stdlib 零依赖） |
-| `tests/` | `run_all.js`（node 纯逻辑单测）+ `smoke_server.py`（服务端到端冒烟） |
-| `docs/` | 工程文档（架构分析与工作计划、spike 结论、部署记录等） |
+| `tests/` | `run_all.js`（node 纯逻辑单测）+ `smoke_server.py`（服务端到端冒烟）+ `e2e/`（Playwright 全链路，含 mock LLM 与夹具生成） |
+| `scripts/` | `ci.sh` / `ci.cmd`（提交前门禁）、`e2e.sh`（一键起 mock + 服务 + 浏览器测试） |
+| `docs/` | 工程文档：`项目架构分析与工作计划.md`、`部署与运维.md`、`技术决策记录.md`（ADR） |
 
 ## Git 约定
 
@@ -72,9 +74,16 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 ## 测试
 
 ```bash
-node tests/run_all.js          # 纯逻辑单测（当前 101 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/缩略图/脚本图）
-python tests/smoke_server.py   # 服务端到端冒烟（当前 41 项：会话/任务/上传/中文路径/名册/进度/脚本可伺服/401）
+./scripts/ci.sh                # 提交前门禁：语法检查 + 单测 + 冒烟（约 10s，零依赖）
+./scripts/ci.sh --e2e          # 追加真实浏览器全链路（需 playwright + chromium，约 60s）
+./scripts/e2e.sh               # 单独跑 E2E：自动起 mock LLM + 真实服务 + 夹具，跑完清理
+
+node tests/run_all.js          # 纯逻辑单测（当前 104 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/视图契约/缩略图/脚本图）
+python tests/smoke_server.py   # 服务端冒烟（当前 50 项：会话/任务/上传/中文路径/名册/进度/脚本可伺服/静态边界/401）
+node tests/e2e/ui_flow.js      # 浏览器全链路（当前 84 项，需先起服务与 mock，见 tests/e2e/README.md）
 ```
+
+**提交前必须 `./scripts/ci.sh` 全绿**；改动涉及前端交互、脚本图或静态资源时，再跑一次 `--e2e`。
 
 两条命令预期全绿、退出码 0；统计口径回归基线为 `.workbuddy/skills/grading-dir-grader/scripts/grade_results.py`。
 
@@ -87,5 +96,6 @@ python tests/smoke_server.py   # 服务端到端冒烟（当前 41 项：会话/
 - P1-4 已合并（tag `v0.5.0`）：M2 名册与缺交——名册视图（一行一名，粘贴即录）与 `grader/roster.js`；「缺交确认」勾选弹窗 + 判分前自动核对；缺交按 0 分计入全班正确率（`stats.summaryFromRows`）；结果落 `task.progress.absent`。
 - P1-5 已合并（tag `v0.6.0`）：M5 人工复核——`grader/review.js` 复核原因判定（判分失败/异常/姓名待确认/缺姓名/分数不一致）、逐题改分（重算总分与对错）、姓名确认、无明细时手工录分；「定稿并写入班级统计」写 `class_summary`（含缺交人数、未判人数、定稿时间）。
 - P2-1 已合并（tag `v0.7.0`）：班级学情报告——`grader/report.js` 生成概览（正确率/均分/及格率/人数构成）、逐题错误率（按错误率降序 + 重讲/关注/通过处置）、薄弱学生（<60% 带失分题号）、常见错误、缺交名单；详情页「学情报告」；导出为文本（复制）、逐题 CSV、成绩 CSV（均带 BOM，Excel 直开）与打印。
-- 下一步：P2-2 工程质量（docs 沉淀、CI 门禁、app.js 拆分 views/）。
+- P2-2 已完成（tag `v0.8.0`）：工程质量补课——`scripts/ci.sh`（语法+单测+冒烟，`--e2e` 可选）、`scripts/e2e.sh`（一键编排）、E2E 资产入库（`tests/e2e/` 主测试 + mock LLM + 夹具生成，此前写在临时目录被清理两次）、`docs/部署与运维.md` 与 `docs/技术决策记录.md`（10 条 ADR）、`app.js` 1438→993 行（名册/复核/报告拆到 `views/`，`init(host)` 注入依赖）；静态资源改为「扩展名放行 + 敏感目录拒绝」，终结「新增前端目录就 404」。
+- 下一步：P3-1 视觉升级（工业实用方向：等宽数字、发丝边框、CSS token 化、空态与骨架屏）。
 - 已知边界：云模式登录/判分需发布后 HTTPS 域名验证（平台 Origin 限制，非缺陷）；判分中页面需保持打开（断点续判兜底）；中文路径上传依赖服务端 `SAFE_PATH_RE` 已放行 Unicode（冒烟有回归用例）；闸门按 3 人抽样，样本数可通过 `runGate({sampleSize})` 调整；缺交名单为姓名文本匹配，重名或改名需在名册页修正；定稿只统计已判学生，未判学生单独提示不计入；学情报告不落库，每次按当前数据实时生成（导出为 UTF-8 BOM CSV，Excel 双击不乱码）。
