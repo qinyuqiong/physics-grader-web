@@ -106,7 +106,8 @@
       sleep: deps.sleep,
       onProgress: (p) => {
         if (deps.onProgress) {
-          deps.onProgress({ done: p.done, failed: p.failed, total: students.length })
+          // last 透传：UI 进度标签可显示「正在判：某学生」
+          deps.onProgress({ done: p.done, failed: p.failed, total: students.length, last: p.last })
         }
       },
     })

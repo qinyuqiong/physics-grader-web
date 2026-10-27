@@ -375,12 +375,352 @@ async function runAsyncTests() {
   }
 }
 
-runAsyncTests().then(() => {
-  console.log('\n========================================')
-  console.log('通过 ' + passed + ' / ' + (passed + failed) + (failed ? '，失败 ' + failed : '，全部通过'))
-  if (failed) {
-    for (const f of failures) console.log(' - ' + f.name + ': ' + f.err.message)
-    process.exit(1)
-  }
-  process.exit(0)
+/* ================= 6. grading.js（P1-1 判分引擎） ================= */
+section('grader/grading.js')
+const grading = require(path.join(ROOT, 'grader', 'grading.js'))
+
+// 夹具：任务含 2 张答案图（乱序传入，验证按 index 排序）；3 名学生覆盖 有姓名图/无姓名图
+const GRADE_TASK = {
+  taskId: 't-grade',
+  standardAnswerImages: [{ index: 2, path: 'std/b.jpg' }, { index: 1, path: 'std/a.jpg' }],
+}
+const GRADE_STUS = [
+  { idx: 1, name: '张三', name_source: 'text', homework_image_paths: ['hw/1a.jpg', 'hw/1b.jpg'] },
+  { idx: 2, name: null, name_source: 'image', name_image_path: 'name/2.jpg', homework_image_paths: ['hw/2a.jpg'] },
+  { idx: 3, name: '王五', name_source: 'text', homework_image_paths: ['hw/3a.jpg'] },
+]
+
+test('collectImagePaths 按 答案图(index)→姓名图→作业图 排序', () => {
+  assert.deepStrictEqual(grading.collectImagePaths(GRADE_TASK, GRADE_STUS[1]),
+    ['std/a.jpg', 'std/b.jpg', 'name/2.jpg', 'hw/2a.jpg'])
 })
+test('collectImagePaths 无姓名图时跳过姓名图', () => {
+  assert.deepStrictEqual(grading.collectImagePaths(GRADE_TASK, GRADE_STUS[0]),
+    ['std/a.jpg', 'std/b.jpg', 'hw/1a.jpg', 'hw/1b.jpg'])
+})
+test('collectImagePaths 任务无答案图时仅学生图', () => {
+  assert.deepStrictEqual(grading.collectImagePaths({ taskId: 't', standardAnswerImages: [] }, GRADE_STUS[2]),
+    ['hw/3a.jpg'])
+})
+test('buildGradingMessages system 在前、图片顺序与传入一致', () => {
+  const msgs = grading.buildGradingMessages(prompt, [
+    { kind: 'dataurl', url: 'data:image/jpeg;base64,AAA' },
+    { kind: 'dataurl', url: 'data:image/jpeg;base64,BBB' },
+  ])
+  assert.strictEqual(msgs.length, 2)
+  assert.strictEqual(msgs[0].role, 'system')
+  assert.ok(msgs[0].content.includes('初中物理'))
+  assert.strictEqual(msgs[1].role, 'user')
+  assert.strictEqual(msgs[1].content[0].type, 'text')
+  const imgs = msgs[1].content.filter((c) => c.type === 'image_url').map((c) => c.image_url.url)
+  assert.deepStrictEqual(imgs, ['data:image/jpeg;base64,AAA', 'data:image/jpeg;base64,BBB'])
+})
+test('studentPatchFromResult 字段集 snake_case 且含 graded_at', () => {
+  const result = { name: '李柯', nameConfidence: 'high', questions: [], score: 56, totalScore: 70, summary: '总体' }
+  const patch = grading.studentPatchFromResult(GRADE_STUS[1], result, '2026-10-18T20:00:00')
+  assert.deepStrictEqual(Object.keys(patch).sort(),
+    ['graded_at', 'grading_result', 'grading_status', 'name', 'name_confidence', 'score', 'summary', 'total_score'])
+  assert.strictEqual(patch.grading_status, 'graded')
+  assert.strictEqual(patch.score, 56)
+  assert.strictEqual(patch.total_score, 70)
+  assert.strictEqual(patch.graded_at, '2026-10-18T20:00:00')
+  assert.deepStrictEqual(patch.grading_result, result)
+})
+test('studentPatchFromResult 不覆盖教师录入姓名（name_source=text）', () => {
+  const result = { name: '识别错名', nameConfidence: 'high', questions: [], score: 1, totalScore: 2, summary: '' }
+  const patch = grading.studentPatchFromResult(GRADE_STUS[0], result, 'x')
+  assert.ok(!('name' in patch))
+  assert.strictEqual(patch.name_confidence, 'high')
+})
+test('studentPatchFromResult 有姓名图但有录入姓名时不覆盖（教师录入始终优先）', () => {
+  // 回归：name_source=image 曾成为覆盖条件，导致教师录入姓名被 LLM 识别名顶掉
+  const result = { name: '识别错名', nameConfidence: 'high', questions: [], score: 1, totalScore: 2, summary: '' }
+  const patch = grading.studentPatchFromResult({ idx: 1, name: '张三', name_source: 'image' }, result, 'x')
+  assert.ok(!('name' in patch))
+})
+test('studentPatchFromResult 姓名为空时采纳识别名', () => {
+  const result = { name: '李柯', nameConfidence: 'low', questions: [], score: 1, totalScore: 2, summary: '' }
+  const patch = grading.studentPatchFromResult(GRADE_STUS[1], result, 'x')
+  assert.strictEqual(patch.name, '李柯')
+  assert.strictEqual(patch.name_confidence, 'low')
+})
+test('studentPatchFromError 仅记 error_summary（保持 pending 可续判）', () => {
+  assert.deepStrictEqual(grading.studentPatchFromError(new Error('boom')), { error_summary: 'boom' })
+})
+test('toWorkerStudents 把 grading_status 映射为 gradingStatus', () => {
+  const ws = grading.toWorkerStudents([{ idx: 1, grading_status: 'graded' }, { idx: 2, grading_status: 'pending' }, { idx: 3 }])
+  assert.deepStrictEqual(ws.map((s) => s.gradingStatus), ['graded', 'pending', 'pending'])
+})
+
+/* ================= 7. index.html 脚本图完整性 ================= */
+// 回归：adapters/cloud.js 与 adapters/local.js 曾未被 index.html 加载，
+// 导致 getAdapters() 必抛「LocalAdapters is not a function」（本地测试暴露的 P0 blocker）。
+// 本节省样防止再犯：每个定义 window 全局的本地 JS，都必须出现在 index.html 的 script 图中。
+section('index.html 脚本图')
+const fs = require('fs')
+const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
+const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
+  'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
+  'grader/worker.js', 'grader/grading.js', 'ui/thumb.js', 'config.js', 'app.js']
+
+test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
+  const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
+  const missing = htmlScripts.filter((s) => s.indexOf('://') === -1 &&
+    optional.indexOf(s) === -1 && !fs.existsSync(path.join(ROOT, s)))
+  assert.deepStrictEqual(missing, [])
+})
+test('index.html 加载 adapters/cloud.js 与 adapters/local.js', () => {
+  assert.ok(htmlScripts.includes('adapters/cloud.js'), '缺少 adapters/cloud.js')
+  assert.ok(htmlScripts.includes('adapters/local.js'), '缺少 adapters/local.js')
+})
+test('index.html 加载全部 grader 模块', () => {
+  for (const m of ['format', 'stats', 'validate', 'prompt', 'worker', 'grading']) {
+    assert.ok(htmlScripts.includes('grader/' + m + '.js'), '缺少 grader/' + m + '.js')
+  }
+})
+test('每个 window 全局的定义文件都被 index.html 加载', () => {
+  const defs = {}
+  for (const f of localJsFiles) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8')
+    for (const m of src.matchAll(/(?:window|globalThis|root)\.([A-Z][\w$]*)\s*=/g)) {
+      defs[m[1]] = f
+    }
+  }
+  const missing = Object.keys(defs).filter((name) => !htmlScripts.includes(defs[name]))
+  assert.deepStrictEqual(missing.map((n) => n + '@' + defs[n]), [])
+})
+
+/* ================= 8. ui/thumb.js（缩略图旋转辅助） ================= */
+// 回归：旋转图片时缩略图曾不跟随（按钮有度数、图不转），教师无法判断旋转状态
+section('ui/thumb.js')
+const thumbMod = require(path.join(ROOT, 'ui', 'thumb.js'))
+
+test('rotScale：0/180→1；90/270/越界值→宽高比补偿', () => {
+  const r = Math.max(110 / 82, 82 / 110)
+  assert.strictEqual(thumbMod.rotScale(0, 110, 82), 1)
+  assert.strictEqual(thumbMod.rotScale(180, 110, 82), 1)
+  assert.strictEqual(thumbMod.rotScale(90, 110, 82), r)
+  assert.strictEqual(thumbMod.rotScale(270, 110, 82), r)
+  assert.strictEqual(thumbMod.rotScale(450, 110, 82), r)
+  assert.strictEqual(thumbMod.rotScale(-90, 110, 82), r)
+  assert.strictEqual(thumbMod.rotScale(undefined, 110, 82), 1)
+  assert.strictEqual(thumbMod.rotScale('abc', 110, 82), 1)
+})
+test('thumbImgHtml：无旋转无 style；90° 带 rotate+scale', () => {
+  const a = thumbMod.thumbImgHtml({ url: 'blob:abc', rot: 0 }, 110, 82)
+  assert.ok(a.indexOf('style') === -1, a)
+  assert.ok(a.indexOf('src="blob:abc"') > -1)
+  const b = thumbMod.thumbImgHtml({ url: 'blob:abc', rot: 90 }, 110, 82)
+  assert.ok(b.indexOf('transform:rotate(90deg) scale(1.341)') > -1, b)
+  const c = thumbMod.thumbImgHtml({ url: 'blob:abc', rot: 180 }, 110, 82)
+  assert.ok(c.indexOf('transform:rotate(180deg) scale(1.000)') > -1, c)
+})
+test('thumbImgHtml：URL 引号转义防注入', () => {
+  const h = thumbMod.thumbImgHtml({ url: 'blob:x"onerror=alert(1)', rot: 0 }, 110, 82)
+  assert.ok(h.indexOf('"onerror') === -1, h)
+  assert.ok(h.indexOf('&quot;') > -1)
+})
+
+async function runGradingAsyncTests() {
+  const tests = []
+  const atest = (name, fn) => tests.push({ name, fn })
+
+  function makeMockAdapters(responder) {
+    const st = { chatCalls: 0, modelCalls: 0, calls: [] }
+    return {
+      st,
+      llm: {
+        async listModels() { st.modelCalls++; return [{ id: 'mock-model', supportsImages: true }] },
+        async chatStream({ model, messages }) {
+          st.chatCalls++
+          st.calls.push({ model, messages })
+          return responder(messages)
+        },
+      },
+    }
+  }
+  const okJson = (name) => JSON.stringify({
+    name, nameConfidence: 'high',
+    questions: [{ q: 1, correct: true, score: 2, studentAnswer: 'A', standardAnswer: 'A', comment: '' }],
+    score: 2, totalScore: 2, summary: 'ok',
+  })
+  const fetchOk = async (p) => 'data:image/jpeg;base64,' + p
+
+  atest('gradeStudent 单生：取图顺序 答案→姓名→作业，messages 图片顺序一致', async () => {
+    const adapters = makeMockAdapters(() => okJson('李柯'))
+    const fetched = []
+    const deps = grading.createGradingDeps({
+      adapters, task: GRADE_TASK, model: 'mock-model',
+      fetchImageAsDataUrl: async (p) => { fetched.push(p); return fetchOk(p) },
+    })
+    const result = await deps.gradeStudent(GRADE_STUS[1])
+    assert.deepStrictEqual(fetched, ['std/a.jpg', 'std/b.jpg', 'name/2.jpg', 'hw/2a.jpg'])
+    const imgs = adapters.st.calls[0].messages[1].content
+      .filter((c) => c.type === 'image_url').map((c) => c.image_url.url)
+    assert.deepStrictEqual(imgs, ['data:image/jpeg;base64,std/a.jpg', 'data:image/jpeg;base64,std/b.jpg',
+      'data:image/jpeg;base64,name/2.jpg', 'data:image/jpeg;base64,hw/2a.jpg'])
+    assert.strictEqual(result.name, '李柯')
+    assert.strictEqual(adapters.st.modelCalls, 0) // 指定 model 不查列表
+  })
+
+  atest('gradeStudent 经 adapters.storage.imageUrl 解析取图 URL', async () => {
+    // 回归：曾把存储路径直接 fetch（浏览器按相对路径请求 → 404），真实链路必须过 imageUrl
+    const adapters = makeMockAdapters(() => okJson('X'))
+    adapters.storage = { imageUrl: (p) => 'https://signed.example/' + p }
+    const seen = []
+    const deps = grading.createGradingDeps({
+      adapters, task: { taskId: 't', standardAnswerImages: [{ index: 1, path: 'std/a.jpg' }] },
+      fetchImageAsDataUrl: async (u) => { seen.push(u); return 'data:image/jpeg;base64,' + u },
+      model: 'mock-model',
+    })
+    await deps.gradeStudent({ idx: 1, name: '甲', name_source: 'text', homework_image_paths: ['hw/1.jpg'] })
+    assert.deepStrictEqual(seen, ['https://signed.example/std/a.jpg', 'https://signed.example/hw/1.jpg'])
+  })
+
+  atest('集成：29 人端到端 done=29/failed=0，逐生落库 patch 完整', async () => {
+    const students = []
+    for (let i = 1; i <= 29; i++) {
+      students.push({ idx: i, name: '学生' + i, name_source: 'text', homework_image_paths: ['hw/' + i + '.jpg'], grading_status: 'pending' })
+    }
+    const adapters = makeMockAdapters(() => okJson('学生X'))
+    const fetched = []
+    const doneIdxs = []
+    const patches = []
+    const out = await worker.gradeTask(
+      { taskId: GRADE_TASK.taskId, students: grading.toWorkerStudents(students) },
+      grading.createGradingDeps({
+        adapters, task: GRADE_TASK,
+        fetchImageAsDataUrl: async (p) => { fetched.push(p); return fetchOk(p) },
+        concurrency: 3, maxRetries: 2, sleep: () => Promise.resolve(),
+        onProgress: () => {},
+        onStudentDone: (s, r) => {
+          doneIdxs.push(s.idx)
+          patches.push(grading.studentPatchFromResult(s, r, '2026-10-18T20:00:00'))
+        },
+      })
+    )
+    assert.strictEqual(out.total, 29)
+    assert.strictEqual(out.done, 29)
+    assert.strictEqual(out.failed, 0)
+    assert.strictEqual(fetched.length, 29 * 3) // 2 答案图 + 1 作业图/人
+    const counts = {}
+    fetched.forEach((p) => { counts[p] = (counts[p] || 0) + 1 })
+    assert.strictEqual(counts['std/a.jpg'], 29)
+    assert.strictEqual(counts['std/b.jpg'], 29)
+    assert.strictEqual(counts['hw/1.jpg'], 1)
+    assert.strictEqual(adapters.st.chatCalls, 29)
+    assert.strictEqual(adapters.st.calls[0].model, 'mock-model')
+    assert.strictEqual(adapters.st.modelCalls, 1) // 模型只解析一次（池内复用）
+    assert.deepStrictEqual(doneIdxs.sort((a, b) => a - b),
+      Array.from({ length: 29 }, (_, i) => i + 1))
+    assert.strictEqual(patches.length, 29)
+    patches.forEach((p) => {
+      assert.strictEqual(p.grading_status, 'graded')
+      assert.strictEqual(p.score, 2)
+      assert.strictEqual(p.total_score, 2)
+      assert.strictEqual(p.graded_at, '2026-10-18T20:00:00')
+      assert.ok(p.grading_result && p.grading_result.summary === 'ok')
+    })
+  })
+
+  atest('集成：校验失败学生重判后仍败 → failed=1、调用≥3 次、其余不阻塞', async () => {
+    const students = [
+      { idx: 1, name: '甲', name_source: 'text', homework_image_paths: ['hw/1.jpg'], grading_status: 'pending' },
+      { idx: 2, name: '乙', name_source: 'text', homework_image_paths: ['hw/2.jpg'], grading_status: 'pending' },
+    ]
+    let callsFor1 = 0
+    const adapters = makeMockAdapters((messages) => {
+      const imgs = messages[1].content.filter((c) => c.type === 'image_url').map((c) => c.image_url.url)
+      if (imgs.some((u) => u.includes('hw/1.jpg'))) {
+        callsFor1++
+        // score 99 与逐题得分和 0 不一致 → 校验失败 → worker 重判
+        return JSON.stringify({ name: '甲', nameConfidence: 'high', questions: [], score: 99, totalScore: 2, summary: 'bad' })
+      }
+      return okJson('乙')
+    })
+    const patches = []
+    const out = await worker.gradeTask(
+      { taskId: 't-bad', students: grading.toWorkerStudents(students) },
+      grading.createGradingDeps({
+        adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk,
+        concurrency: 2, maxRetries: 2, sleep: () => Promise.resolve(),
+        onStudentDone: (s) => { patches.push(s.idx) },
+      })
+    )
+    assert.strictEqual(out.done, 1)
+    assert.strictEqual(out.failed, 1)
+    assert.ok(callsFor1 >= 3, '失败学生应重判至 3 次: ' + callsFor1)
+    assert.deepStrictEqual(patches, [2])
+  })
+
+  atest('集成：断点续判 —— 已 graded 学生跳过（skipped=1）', async () => {
+    const students = [
+      { idx: 1, name: '甲', name_source: 'text', homework_image_paths: ['hw/1.jpg'], grading_status: 'graded' },
+      { idx: 2, name: '乙', name_source: 'text', homework_image_paths: ['hw/2.jpg'], grading_status: 'pending' },
+    ]
+    const adapters = makeMockAdapters(() => okJson('乙'))
+    const patches = []
+    const out = await worker.gradeTask(
+      { taskId: 't-resume', students: grading.toWorkerStudents(students) },
+      grading.createGradingDeps({
+        adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk,
+        concurrency: 2, maxRetries: 1, sleep: () => Promise.resolve(),
+        onStudentDone: (s) => { patches.push(s.idx) },
+      })
+    )
+    assert.strictEqual(out.skipped, 1)
+    assert.strictEqual(out.done, 1)
+    assert.deepStrictEqual(patches, [2])
+    assert.strictEqual(adapters.st.chatCalls, 1)
+  })
+
+  atest('集成：createGradingDeps.validate 复用 GraderValidate 口径（缺题拒绝）', async () => {
+    const adapters = makeMockAdapters(() => okJson('X'))
+    const deps = grading.createGradingDeps({ adapters, task: GRADE_TASK, expectedQuestions: [1, 2], expectedTotal: 4 })
+    const bad = { name: 'x', questions: [{ q: 1, correct: true, score: 2 }], score: 2, totalScore: 4 }
+    const r = deps.validate(bad, { idx: 1 })
+    assert.strictEqual(r.ok, false)
+    assert.ok(r.errors.some((e) => e.includes('缺少题目')))
+  })
+
+  atest('集成：无任何图片的学生直接抛错（不调用 LLM）', async () => {
+    const adapters = makeMockAdapters(() => okJson('X'))
+    const deps = grading.createGradingDeps({
+      adapters, task: { taskId: 't0', standardAnswerImages: [] },
+      fetchImageAsDataUrl: fetchOk, model: 'mock-model',
+    })
+    await assert.rejects(() => deps.gradeStudent({ idx: 9, name: '空', name_source: 'text', homework_image_paths: [] }), /没有可用图片/)
+    assert.strictEqual(adapters.st.chatCalls, 0)
+  })
+
+  atest('集成：listModels 为空时抛错（自部署未配 Key）', async () => {
+    const adapters = { llm: { async listModels() { return [] }, async chatStream() { return '{}' } } }
+    const deps = grading.createGradingDeps({ adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk })
+    await assert.rejects(() => deps.gradeStudent(GRADE_STUS[0]), /没有可用模型/)
+  })
+
+  for (const t of tests) {
+    try {
+      await t.fn()
+      passed++
+      console.log('  ok  ' + t.name)
+    } catch (err) {
+      failed++
+      failures.push({ name: t.name, err })
+      console.log('  FAIL ' + t.name + ' :: ' + err.message)
+    }
+  }
+}
+
+runAsyncTests()
+  .then(runGradingAsyncTests)
+  .then(() => {
+    console.log('\n========================================')
+    console.log('通过 ' + passed + ' / ' + (passed + failed) + (failed ? '，失败 ' + failed : '，全部通过'))
+    if (failed) {
+      for (const f of failures) console.log(' - ' + f.name + ': ' + f.err.message)
+      process.exit(1)
+    }
+    process.exit(0)
+  })

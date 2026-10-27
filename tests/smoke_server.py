@@ -10,6 +10,7 @@ tests/smoke_server.py — 自部署服务端到端冒烟（stdlib urllib，零�
 """
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -147,6 +148,15 @@ def main():
         s, h, b = req('GET', '/api/files/' + p1, headers=AUTH)
         check('取图字节一致', s == 200 and b == TINY_PNG, s)
 
+        # 中文路径回归：班级名/任务 ID 含中文（9年级2班_第1次作业_…）曾因路径白名单不含中文被 400
+        body, ctype = multipart_upload('tasks/9年级2班_第1次作业_20261018_200000/std/01.png', 'std.png', TINY_PNG)
+        s, _, b = req('POST', '/api/files', headers=dict(AUTH, **{'Content-Type': ctype}), raw_body=body)
+        check('中文路径上传 201', s == 201, (s, b[:120]))
+        if s == 201:
+            p3 = json.loads(b)['path']
+            s, _, b = req('GET', '/api/files/' + p3, headers=AUTH)
+            check('中文路径取图字节一致', s == 200 and b == TINY_PNG, s)
+
         s, _, b = req('POST', '/api/db/tasks/9年级2班_第2次作业_20261018_200000/students',
                       body={'students': [
                           {'idx': 1, 'name': '李柯', 'name_source': 'image', 'name_image_path': p1,
@@ -171,12 +181,31 @@ def main():
                       body={'status': 'grading', 'progress': {'stage': 'grading', 'total': 29, 'done': 17}}, headers=AUTH)
         check('更新任务进度', s == 200 and json.loads(b)['progress']['done'] == 17, b[:160])
 
+        # standard_answer_images 回归：上传向导提交管线第 2 步（曾因不在 allowed 白名单 400）
+        s, _, b = req('PATCH', '/api/db/tasks/9年级2班_第2次作业_20261018_200000',
+                      body={'standard_answer_images': [{'index': 1, 'path': p1}, {'index': 2, 'path': p2}]}, headers=AUTH)
+        ok = s == 200 and len(json.loads(b)['standard_answer_images']) == 2
+        check('更新标准答案图列表', ok, (s, b[:160]))
+
         s, _, b = req('GET', '/api/db/tasks', headers=AUTH)
         tasks = json.loads(b)
         check('任务列表含该任务', any(t['task_id'].endswith('20261018_200000') for t in tasks), len(tasks))
 
         s, _, b = req('GET', '/api/llm/models', headers=AUTH)
         check('无 Key 时模型列表为空', s == 200 and json.loads(b)['models'] == [], b[:80])
+
+        print('\n== 冒烟：脚本图可伺服性 ==')
+        # 回归：index.html 引用的脚本必须在服务端可伺服（曾漏 adapters 双文件、ui/ 目录未放行）
+        with open(os.path.join(APP, 'index.html'), encoding='utf-8') as f:
+            html = f.read()
+        for s in re.findall(r'<script src="([^"]+)"></script>', html):
+            if '://' in s:
+                continue
+            st, _, _ = req('GET', '/' + s, headers=AUTH)
+            if s == 'config/publicConfig.js':
+                check('脚本 %s 自部署 404（设计内）' % s, st == 404, st)
+            else:
+                check('脚本可伺服 %s' % s, st == 200, st)
 
         print('\n== 冒烟：登出与未登录 ==')
         s, _, _ = req('DELETE', '/api/session', headers=AUTH)

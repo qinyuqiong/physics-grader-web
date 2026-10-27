@@ -19,6 +19,7 @@
     draft: { className: '', hwCount: 1, stdImages: [], students: [] },
     tasks: [],
     currentTask: null,
+    grading: { running: false },
     urlCache: {},
   }
   var seq = 0
@@ -119,7 +120,7 @@
   function thumbHtml(item, label) {
     var warn = item.natural && item.natural.w > item.natural.h ? '<span class="warn">横向？旋转</span>' : ''
     return '<div class="thumb" data-id="' + item.id + '">' + warn +
-      '<img src="' + item.url + '" alt="">' +
+      window.UiThumb.thumbImgHtml(item, 110, 82) +
       '<button class="x" data-act="del" title="移除">×</button>' +
       '<button class="rot" data-act="rot">旋转' + (item.rot ? ' ' + item.rot + '°' : '') + '</button>' +
       '<div class="t">' + label + '</div></div>'
@@ -142,9 +143,17 @@
       if (!/^image\//.test(f.type)) { toast('仅支持图片文件'); return }
       var item = { id: nextId(), file: f, url: URL.createObjectURL(f), rot: 0 }
       if (naturalFlag) {
-        var img = new Image()
-        img.onload = function () { item.natural = { w: img.naturalWidth, h: img.naturalHeight }; URL.revokeObjectURL(img.src) }
-        img.src = item.url
+        // 探测原始尺寸用于「横向？旋转」提示；不得 revoke item.url——缩略图仍在引用它
+        if (window.createImageBitmap) {
+          window.createImageBitmap(f).then(function (bmp) {
+            item.natural = { w: bmp.width, h: bmp.height }
+            if (bmp.close) bmp.close()
+          }).catch(function () {})
+        } else {
+          var img = new Image()
+          img.onload = function () { item.natural = { w: img.naturalWidth, h: img.naturalHeight } }
+          img.src = item.url
+        }
       }
       list.push(item)
     })
@@ -186,10 +195,18 @@
     if (!state.draft.students.length) { box.innerHTML = '<p class="muted">尚未添加学生。</p>'; return }
     box.innerHTML = state.draft.students.map(function (st, si) {
       var namePart = st.nameImg
-        ? '<div class="thumb" data-id="' + st.nameImg.id + '" data-si="' + si + '" data-kind="name"><img src="' + st.nameImg.url + '"><button class="x" data-act="del">×</button><button class="rot" data-act="rot">旋转</button><div class="t">姓名图</div></div>'
+        ? '<div class="thumb" data-id="' + st.nameImg.id + '" data-si="' + si + '" data-kind="name">' +
+          window.UiThumb.thumbImgHtml(st.nameImg, 110, 82) +
+          '<button class="x" data-act="del">×</button>' +
+          '<button class="rot" data-act="rot">旋转' + (st.nameImg.rot ? ' ' + st.nameImg.rot + '°' : '') + '</button>' +
+          '<div class="t">姓名图</div></div>'
         : '<div class="thumb" data-si="' + si + '" data-kind="name" style="height:82px;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:12px">未传姓名图</div>'
       var hwPart = st.hwImgs.map(function (it) {
-        return '<div class="thumb" data-id="' + it.id + '" data-si="' + si + '" data-kind="hw"><img src="' + it.url + '"><button class="x" data-act="del">×</button><button class="rot" data-act="rot">旋转' + (it.rot ? ' ' + it.rot + '°' : '') + '</button><div class="t">作业图</div></div>'
+        return '<div class="thumb" data-id="' + it.id + '" data-si="' + si + '" data-kind="hw">' +
+          window.UiThumb.thumbImgHtml(it, 110, 82) +
+          '<button class="x" data-act="del">×</button>' +
+          '<button class="rot" data-act="rot">旋转' + (it.rot ? ' ' + it.rot + '°' : '') + '</button>' +
+          '<div class="t">作业图</div></div>'
       }).join('')
       return '<div class="stu"><h5>' + (si + 1) + '. ' + (st.name ? escapeHtml(st.name) : '（待识别）') +
         ' <button class="btn btn-sm btn-bad" data-rmstu="' + si + '">删除</button></h5>' +
@@ -200,7 +217,15 @@
     }).join('')
     // 绑定
     box.querySelectorAll('[data-rmstu]').forEach(function (b) {
-      b.onclick = function () { state.draft.students.splice(+b.getAttribute('data-rmstu'), 1); renderStudents() }
+      b.onclick = function () {
+        var ri = +b.getAttribute('data-rmstu')
+        var st = state.draft.students[ri]
+        if (st) { // 删学生时释放其图片 URL，避免 blob 泄漏
+          if (st.nameImg && st.nameImg.url) URL.revokeObjectURL(st.nameImg.url)
+          ;(st.hwImgs || []).forEach(function (im) { if (im.url) URL.revokeObjectURL(im.url) })
+        }
+        state.draft.students.splice(ri, 1); renderStudents()
+      }
     })
     box.querySelectorAll('[data-addname]').forEach(function (inp) {
       inp.onchange = function () {
@@ -227,7 +252,19 @@
       var list = kind === 'name' ? [state.draft.students[si].nameImg] : state.draft.students[si].hwImgs
       var del = el.querySelector('[data-act=del]')
       if (del) del.onclick = function () {
-        var idx = list.findIndex(function (x) { return x && x.id === el.getAttribute('data-id') })
+        var id = el.getAttribute('data-id')
+        if (kind === 'name') {
+          // 姓名图删除必须清空 students[si].nameImg 本身：
+          // 此前只 splice 临时数组 [nameImg]（状态未变→UI 不变），URL 却已 revoke（裂图）
+          var cur = state.draft.students[si].nameImg
+          if (cur && cur.id === id) {
+            URL.revokeObjectURL(cur.url)
+            state.draft.students[si].nameImg = null
+            renderStudents()
+          }
+          return
+        }
+        var idx = list.findIndex(function (x) { return x && x.id === id })
         if (idx > -1) { URL.revokeObjectURL(list[idx].url); list.splice(idx, 1); renderStudents() }
       }
       var rot = el.querySelector('[data-act=rot]')
@@ -364,6 +401,7 @@
 
   /* ---------------- 任务列表 / 详情 ---------------- */
   var STATUS_TEXT = { uploaded: '已上传', matching: '闸门校验中', ready: '就绪', grading: '判分中', review: '复核中', graded: '已出分', matching_failed: '闸门未过' }
+  var STU_STATUS_TEXT = { pending: '待判分', graded: '已出分', failed: '判分失败' }
   function loadTasks() {
     showView('tasks')
     $('#taskRows').innerHTML = '<tr><td colspan="6" class="muted">加载中…</td></tr>'
@@ -400,6 +438,9 @@
       st.textContent = STATUS_TEXT[task.status] || task.status
       st.className = 'st ' + task.status
       renderStages(task.status)
+      // 判分入口：已出分任务隐藏；复核中/判分失败可再次点击（断点续判自动跳过已出分）
+      $('#btnGrade').classList.toggle('hidden', task.status === 'graded')
+      if (task.status === 'graded') setGradeBtn(false)
       // 答案图
       var stds = task.standard_answer_images || []
       if (!stds.length) { $('#stdImgs').innerHTML = '<span class="muted">无标准答案图</span>'; return }
@@ -411,11 +452,16 @@
       $('#stuDetail').innerHTML = students.map(function (s) {
         var imgs = (s.homework_image_paths || []).map(function (p) { return '<img data-src="' + escapeHtml(p) + '" alt="">' }).join('')
         var nameImg = s.name_image_path ? '<img data-src="' + escapeHtml(s.name_image_path) + '" alt="">' : ''
+        var gst = s.grading_status || 'pending'
+        var gcls = gst === 'graded' ? 'graded' : (gst === 'failed' ? 'failed' : 'pending')
+        var scorePart = (gst === 'graded' && s.score != null)
+          ? ' <span class="muted">得分 ' + s.score + ' / ' + (s.total_score == null ? '?' : s.total_score) + '</span>' : ''
+        var errPart = s.error_summary ? '<div class="grade-err">' + escapeHtml(s.error_summary) + '</div>' : ''
         return '<div class="stu"><h5>' + s.idx + '. ' + escapeHtml(s.name || '（待识别）') +
-          ' <span class="st ' + (s.grading_status || 'pending') + '">' + (s.grading_status || 'pending') + '</span>' +
+          ' <span class="st ' + gcls + '">' + (STU_STATUS_TEXT[gst] || gst) + '</span>' + scorePart +
           (s.name_confidence === 'low' ? ' <span class="st matching_failed">姓名待确认</span>' : '') +
           '</h5><div class="imgbox"><figure>' + (nameImg || '<span class="muted">无姓名图</span>') + '<figcaption>姓名图</figcaption></figure>' +
-          '<figure style="width:auto;flex:1"><div class="imgs">' + (imgs || '<span class="muted">无作业图</span>') + '</div><figcaption>作业图（' + (s.homework_image_paths || []).length + ' 张）</figcaption></figure></div></div>'
+          '<figure style="width:auto;flex:1"><div class="imgs">' + (imgs || '<span class="muted">无作业图</span>') + '</div><figcaption>作业图（' + (s.homework_image_paths || []).length + ' 张）</figcaption></figure></div>' + errPart + '</div>'
       }).join('')
       $$('#stuDetail img[data-src]').forEach(function (img) {
         Promise.resolve(a.storage.imageUrl(img.getAttribute('data-src'))).then(function (u) { if (u) img.src = u }).catch(function () {})
@@ -433,6 +479,88 @@
       var i = order.indexOf(el.getAttribute('data-stage'))
       el.classList.toggle('done', cur > -1 && i < cur)
       el.classList.toggle('on', i === cur)
+    })
+  }
+
+  /* ---------------- 判分（M4 / P1-1） ---------------- */
+  function setGradeBtn(running) {
+    var btn = $('#btnGrade')
+    if (!btn) return
+    btn.disabled = !!running
+    btn.textContent = running ? '判分中…' : '开始判分'
+  }
+  function startGrading() {
+    var cur = state.currentTask
+    if (!cur || state.grading.running) return
+    var task = cur.task
+    var prevStatus = task.status
+    var a = state.adapters
+    var cfg = window.APP_CONFIG.grading
+    state.grading.running = true
+    setGradeBtn(true)
+    $('#gradeProgress').classList.remove('hidden')
+    $('#gradeLabel').textContent = '准备中…'
+    $('#gradeCount').textContent = ''
+    $('#gradeBar').style.width = '0%'
+    a.db.updateTask(task.task_id, { status: 'grading' }).catch(function () {})
+    a.llm.listModels().then(function (models) {
+      var list = (models || []).filter(function (m) { return m && m.disabled !== true })
+      if (!list.length) throw new Error('没有可用模型（自部署模式需配置 OPENAI_API_KEY）')
+      var writeQueue = [] // 收集逐生落库 Promise：gradeTask 不等待 onStudentDone，收尾前必须全部落定
+      var ctx = {
+        adapters: a,
+        task: { taskId: task.task_id, standardAnswerImages: task.standard_answer_images || [] },
+        // P1-1：answer_keys 未启用，expectedQuestions/expectedTotal 留空，校验走自洽口径
+        //（score 合计/题号重复/姓名字段），闸门与题目基准随 P1-2/M3 补齐
+        model: list[0].id,
+        concurrency: cfg.concurrency,
+        maxRetries: cfg.maxRetries,
+        baseDelayMs: cfg.baseDelayMs,
+        onProgress: function (p) {
+          var done = p.done + p.failed
+          $('#gradeLabel').textContent = '判分中…' + (p.last && p.last.name ? '（' + p.last.name + '）' : '')
+          $('#gradeCount').textContent = done + ' / ' + p.total
+          $('#gradeBar').style.width = Math.round(done / Math.max(1, p.total) * 100) + '%'
+        },
+        onStudentDone: function (student, result) {
+          var patch = window.GraderGrading.studentPatchFromResult(student, result, new Date().toISOString())
+          var p = a.db.updateStudent(task.task_id, student.idx, patch)
+          writeQueue.push(p)
+          return p
+        },
+      }
+      return window.GraderWorker.gradeTask(
+        { taskId: task.task_id, students: window.GraderGrading.toWorkerStudents(cur.students) },
+        window.GraderGrading.createGradingDeps(ctx)
+      ).then(function (out) { return { out: out, writeQueue: writeQueue } })
+    }).then(function (r) {
+      var out = r.out
+      // 失败学生：落 error_summary，grading_status 保持 pending（再次判分即续判重试）
+      var chain = Promise.resolve()
+      out.results.filter(function (x) { return !x.ok }).forEach(function (x) {
+        chain = chain.then(function () {
+          return a.db.updateStudent(task.task_id, x.item.idx, window.GraderGrading.studentPatchFromError(x.error)).catch(function () {})
+        })
+      })
+      return chain.then(function () {
+        // 等全部成功落库完成（单条失败只记日志，不阻断收尾）
+        return Promise.all(r.writeQueue.map(function (p) {
+          return p.catch(function (e) { console.error('[grade] 落库失败', e) })
+        }))
+      }).then(function () {
+        return a.db.updateTask(task.task_id, { status: out.failed ? 'review' : 'graded' }).catch(function () {})
+          .then(function () {
+            toast('判分完成：成功 ' + out.done + '，失败 ' + out.failed + '，跳过 ' + out.skipped)
+          })
+      })
+    }).catch(function (err) {
+      toast('判分失败：' + (err && err.message ? err.message : String(err)))
+      a.db.updateTask(task.task_id, { status: prevStatus }).catch(function () {})
+    }).then(function () {
+      state.grading.running = false
+      setGradeBtn(false)
+      $('#gradeProgress').classList.add('hidden')
+      if (state.currentTask && state.currentTask.task.task_id === task.task_id) openTask(task.task_id)
     })
   }
 
@@ -552,6 +680,7 @@
     $('#btnNewTask').onclick = function () { setStep(1); showView('upload') }
     $('#btnRefreshTasks').onclick = loadTasks
     $('#btnBackTasks').onclick = loadTasks
+    $('#btnGrade').onclick = startGrading
     renderStd()
     renderStudents()
   }

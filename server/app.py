@@ -55,7 +55,9 @@ CONTENT_TYPES = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
     '.svg': 'image/svg+xml', '.md': 'text/plain; charset=utf-8',
 }
-SAFE_PATH_RE = re.compile(r'^[A-Za-z0-9_\-/\.]+$')
+# 允许 Unicode 单词字符（班级名/任务 ID 含中文，如 9年级2班_第1次作业_xxx）；
+# 仍阻断控制符、空格、%?#& 等特殊字符；路径穿越由 safe_rel_path 的 '..' 段检查兜底
+SAFE_PATH_RE = re.compile(r'^[\w./-]+$')
 IMAGE_EXT_RE = re.compile(r'\.(png|jpe?g)$', re.IGNORECASE)
 
 
@@ -322,9 +324,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         fp = os.path.normpath(os.path.join(APP_ROOT, rel))
         if not fp.startswith(APP_ROOT) or not os.path.isfile(fp):
             return self._send_json({'error': 'Not Found'}, 404)
-        # 仅放行应用自身资源目录（config/adapters/grader/根级单文件）
+        # 仅放行应用自身资源目录（config/adapters/grader/ui/根级单文件）
         top = rel.split('/')[0]
-        if top not in ('config', 'adapters', 'grader') and '/' in rel:
+        if top not in ('config', 'adapters', 'grader', 'ui') and '/' in rel:
             return self._send_json({'error': 'Not Found'}, 404)
         self._send_file(fp)
 
@@ -390,7 +392,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not patch:
             return self._send_json({'error': '空更新'}, 400)
         allowed = {'status', 'results', 'class_summary', 'graded_at', 'progress', 'student_count',
-                   'answer_key_id', 'duplicate_of', 'grading_concurrency'}
+                   'answer_key_id', 'duplicate_of', 'grading_concurrency', 'standard_answer_images'}
         sets, vals = [], []
         for k, v in patch.items():
             if k not in allowed:

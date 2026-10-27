@@ -40,7 +40,8 @@ label{display:block;font-size:13px;font-weight:600;color:#374151;margin:14px 0 6
 /* thumbs */
 .thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
 .thumb{position:relative;width:110px;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff}
-.thumb img{width:100%;height:82px;object-fit:cover;display:block}
+.thumb img{width:100%;height:82px;object-fit:cover;display:block;transition:transform .18s ease-out}
+@media (prefers-reduced-motion: reduce){.thumb img{transition:none}}
 .thumb .t{font-size:11px;color:#636b74;padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .thumb .x{position:absolute;top:2px;right:2px;width:20px;height:20px;border:none;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:12px;line-height:20px;padding:0}
 .thumb .rot{position:absolute;left:2px;bottom:26px;font-size:10px;padding:1px 6px;border-radius:4px;border:none;background:rgba(37,99,235,.9);color:#fff}
@@ -63,6 +64,8 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
 .st.uploaded{background:#e0e7ff;color:#4338ca}.st.grading{background:#fde68a;color:#92400e}
 .st.graded{background:#dcfce7;color:#15803d}.st.review{background:#f3e8ff;color:#7e22ce}
 .st.matching_failed{background:#fee2e2;color:#b91c1c}
+.st.pending{background:#f1f5f9;color:#475569}.st.failed{background:#fee2e2;color:#b91c1c}
+.grade-err{color:#b91c1c;font-size:12px;margin-top:6px}
 /* toast / modal */
 #toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%);background:#1f2328;color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:80vw}
 #toast.show{opacity:.95}
@@ -192,12 +195,17 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
     <div class="row" style="margin-bottom:10px">
       <button class="btn btn-sm" id="btnBackTasks">← 返回列表</button>
       <h3 class="grow" id="taskTitle">任务详情</h3>
+      <button id="btnGrade" class="btn btn-primary hidden" type="button">开始判分</button>
       <span id="taskStatus" class="st uploaded"></span>
     </div>
     <div class="stagebar" id="taskStages">
       <span data-stage="uploaded">已上传</span><span data-stage="matching">答案闸门</span>
       <span data-stage="ready">就绪</span><span data-stage="grading">判分中</span>
       <span data-stage="review">复核</span><span data-stage="graded">已出分</span>
+    </div>
+    <div id="gradeProgress" class="hidden" style="margin:10px 0">
+      <div class="row"><span id="gradeLabel" class="muted">判分中…</span><span class="grow"></span><span id="gradeCount" class="muted"></span></div>
+      <div class="pbar" style="margin-top:6px"><i id="gradeBar" style="width:0%"></i></div>
     </div>
     <div class="card">
       <h4>标准答案图</h4>
@@ -214,15 +222,24 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
 <div id="modal" class="hidden"><div class="box"><h3 id="modalTitle"></h3><div id="modalBody"></div>
   <div class="actions"><button class="btn" id="modalCancel">取消</button><button class="btn btn-primary" id="modalOk">确认</button></div></div></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
 <script src="config/publicConfig.js"></script><!-- selfhost 模式 404 无害 -->
 <script src="config.js"></script>
+<script>
+// 云模式才加载 Cloud SDK：自部署模式不依赖 CDN，避免海外/校园网不可达时阻塞整体启动
+if (window.APP_CONFIG.mode === 'cloud') {
+  document.write('<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"><\/script>')
+}
+</script>
+<script src="adapters/cloud.js"></script>
+<script src="adapters/local.js"></script>
 <script src="adapters/index.js"></script>
 <script src="grader/format.js"></script>
 <script src="grader/stats.js"></script>
 <script src="grader/validate.js"></script>
 <script src="grader/prompt.js"></script>
 <script src="grader/worker.js"></script>
+<script src="grader/grading.js"></script>
+<script src="ui/thumb.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
