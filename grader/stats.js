@@ -92,5 +92,39 @@
     return list
   }
 
-  return { computeClassSummary, withAbsentStudents, studentScoreOf }
+  /** DB students 行 → 统计入参（snake_case → {name, score, totalScore, questions}） */
+  function rowsToStudents(rows) {
+    return (rows || []).map(function (s) {
+      const r = (s && s.grading_result) || {}
+      return {
+        name: (s && s.name) || '',
+        score: Number(s && s.score) || 0,
+        totalScore: Number(s && s.total_score) || 0,
+        questions: Array.isArray(r.questions) ? r.questions : [],
+      }
+    })
+  }
+
+  /**
+   * 含缺交的全班统计（P1-4）：已判学生 + 缺交名单按 0 分补入分母。
+   * 缺交学生满分取已判学生中的最高总分（无则回退 0）。
+   */
+  function summaryFromRows(rows, absentNames, opts) {
+    opts = opts || {}
+    const list = rowsToStudents(rows)
+    if (!list.length) return computeClassSummary([])
+    let full = 0
+    list.forEach(function (s) { if (s.totalScore > full) full = s.totalScore })
+    const stdMap = {}
+    list.forEach(function (s) {
+      (s.questions || []).forEach(function (q) {
+        if (!(q.q in stdMap)) stdMap[q.q] = q.standardAnswer || ''
+      })
+    })
+    const withAbsent = withAbsentStudents(list, absentNames || [], stdMap,
+      opts.fullScore != null ? opts.fullScore : full)
+    return computeClassSummary(withAbsent)
+  }
+
+  return { computeClassSummary, withAbsentStudents, studentScoreOf, rowsToStudents, summaryFromRows }
 })

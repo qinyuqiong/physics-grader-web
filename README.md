@@ -22,7 +22,7 @@
 | `config.js` | 模式开关 + 各适配器配置（`MODE = 'cloud' \| 'selfhost'`） |
 | `config/publicConfig.js` | 云模式真值（endpoint/publishableKey 等，已 ignore；模板见 `publicConfig.example.js`） |
 | `adapters/` | `index.js` 惰性入口 + `cloud.js`（SDK 直连）+ `local.js`（fetch 本地服务） |
-| `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径，回归 grade_results.py）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判，每生完成即落库）/ `grading`（判分引擎）/ `gating`（答案匹配闸门）/ `progress`（进度落库与刷新恢复，P1-3） |
+| `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径+含缺交汇总）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判，每生完成即落库）/ `grading`（判分引擎）/ `gating`（答案匹配闸门）/ `progress`（进度落库与刷新恢复）/ `roster`（名册解析与缺交候选，P1-4） |
 | `ui/` | 界面纯函数：`thumb.js`（缩略图旋转/宽高比补偿，可单测） |
 | `server/` | 自部署模式 Python 单端口服务（stdlib 零依赖） |
 | `tests/` | `run_all.js`（node 纯逻辑单测）+ `smoke_server.py`（服务端到端冒烟） |
@@ -72,8 +72,8 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 ## 测试
 
 ```bash
-node tests/run_all.js          # 纯逻辑单测（当前 78 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/缩略图/脚本图）
-python tests/smoke_server.py   # 服务端到端冒烟（当前 38 项：会话/任务/上传/中文路径/名册/进度/脚本可伺服/401）
+node tests/run_all.js          # 纯逻辑单测（当前 84 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/缩略图/脚本图）
+python tests/smoke_server.py   # 服务端到端冒烟（当前 39 项：会话/任务/上传/中文路径/名册/进度/脚本可伺服/401）
 ```
 
 两条命令预期全绿、退出码 0；统计口径回归基线为 `.workbuddy/skills/grading-dir-grader/scripts/grade_results.py`。
@@ -84,5 +84,6 @@ python tests/smoke_server.py   # 服务端到端冒烟（当前 38 项：会话/
 - P1-1 已合并（tag `v0.2.0`）：M4 判分引擎与 UI（`grader/grading.js`、任务详情「开始判分」、并发 3/重试/断点续判/逐生落库），含本地全链路测试暴露的 5 个缺陷修复与 2 个交互缺陷修复。
 - P1-2 已合并（tag `v0.3.0`）：M3 答案匹配闸门——`grader/gating.js` 前/中/后抽样比对，结果写 `task.progress.gate`，状态流转 `matching → ready / matching_failed`；详情页「校验答案」+ 证据表；闸门未过时「开始判分」弹确认框（可强制继续）；判分自动前置闸门。
 - P1-3 已合并（tag `v0.4.0`）：进度实时化——`grader/progress.js` 串行化写入器（在途合并，防旧值覆盖），逐生写 `task.progress.grading`（续判基准计入已完成）；刷新后自动恢复进度条并提示可继续；列表显示「判分中 x/y」、3s 静默轮询；判分中状态徽标/阶段条/学生卡片逐生实时更新。
-- P1 下一步：M5 人工复核、M2 缺交弹窗。
-- 已知边界：云模式登录/判分需发布后 HTTPS 域名验证（平台 Origin 限制，非缺陷）；判分中页面需保持打开（断点续判兜底）；中文路径上传依赖服务端 `SAFE_PATH_RE` 已放行 Unicode（冒烟有回归用例）；闸门按 3 人抽样，样本数可通过 `runGate({sampleSize})` 调整。
+- P1-4 已合并（tag `v0.5.0`）：M2 名册与缺交——名册视图（一行一名，粘贴即录）与 `grader/roster.js`；「缺交确认」勾选弹窗 + 判分前自动核对；缺交按 0 分计入全班正确率（`stats.summaryFromRows`）；结果落 `task.progress.absent`。
+- P1 下一步：M5 人工复核（复核列表/改分/姓名确认）。
+- 已知边界：云模式登录/判分需发布后 HTTPS 域名验证（平台 Origin 限制，非缺陷）；判分中页面需保持打开（断点续判兜底）；中文路径上传依赖服务端 `SAFE_PATH_RE` 已放行 Unicode（冒烟有回归用例）；闸门按 3 人抽样，样本数可通过 `runGate({sampleSize})` 调整；缺交名单为姓名文本匹配，重名或改名需在名册页修正。

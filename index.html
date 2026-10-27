@@ -90,6 +90,7 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
   <span id="modeBadge" class="badge selfhost hidden">自部署</span>
   <span class="sp"></span>
   <span id="userLabel" class="muted hidden"></span>
+  <button id="btnRosterNav" class="btn btn-sm hidden" type="button">名册</button>
   <button id="btnLogout" class="btn btn-sm hidden">退出登录</button>
 </header>
 
@@ -197,6 +198,7 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
       <button class="btn btn-sm" id="btnBackTasks">← 返回列表</button>
       <h3 class="grow" id="taskTitle">任务详情</h3>
       <button id="btnGate" class="btn hidden" type="button">校验答案</button>
+      <button id="btnAbsent" class="btn hidden" type="button">缺交确认</button>
       <button id="btnGrade" class="btn btn-primary hidden" type="button">开始判分</button>
       <span id="taskStatus" class="st uploaded"></span>
     </div>
@@ -210,6 +212,7 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
       <div class="pbar" style="margin-top:6px"><i id="gradeBar" style="width:0%"></i></div>
     </div>
     <div id="gateResult" class="card hidden"></div>
+    <div id="absentBox" class="card hidden"></div>
     <div class="card">
       <h4>标准答案图</h4>
       <div class="imgs" id="stdImgs"><span class="muted">加载中…</span></div>
@@ -217,6 +220,23 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
     <div class="card">
       <h4>学生答卷</h4>
       <div id="stuDetail"><span class="muted">加载中…</span></div>
+    </div>
+  </section>
+  <!-- 班级名册 -->
+  <section id="view-roster" class="hidden">
+    <div class="row" style="margin-bottom:10px">
+      <button class="btn btn-sm" id="btnRosterBack">← 返回</button>
+      <h3 class="grow">班级名册</h3>
+      <span id="rosterCount" class="muted"></span>
+      <button class="btn btn-primary" id="btnSaveRoster" type="button">保存名册</button>
+    </div>
+    <div class="card">
+      <label>班级</label>
+      <input type="text" id="rosterClass" placeholder="如 9年级2班">
+      <label>学生姓名（一行一个，可直接粘贴名单）</label>
+      <textarea id="rosterNames" rows="14" placeholder="张三&#10;李四&#10;王五"
+        style="width:100%;border:1px solid #d1d5db;border-radius:8px;padding:10px;font-family:inherit;font-size:14px;line-height:1.7"></textarea>
+      <p class="muted" style="margin-top:8px">名册用于「缺交确认」：名册中未出现在任务里的学生按缺交 0 分计入全班统计。</p>
     </div>
   </section>
 </main>
@@ -244,6 +264,7 @@ if (window.APP_CONFIG.mode === 'cloud') {
 <script src="grader/grading.js"></script>
 <script src="grader/gating.js"></script>
 <script src="grader/progress.js"></script>
+<script src="grader/roster.js"></script>
 <script src="ui/thumb.js"></script>
 <script src="app.js"></script>
 </body>

@@ -463,7 +463,7 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'ui/thumb.js', 'config.js', 'app.js']
+  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'ui/thumb.js', 'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
   const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
@@ -637,6 +637,55 @@ test('snapshot 无进度/零总数时安全返回', () => {
   const zero = progressMod.snapshot({ progress: { grading: { stage: 'grading', done: 0, total: 0 } } })
   assert.strictEqual(zero.percent, 0)
   assert.strictEqual(zero.label, '')
+})
+
+/* ================= 11. roster.js + stats 名册缺交（P1-4） ================= */
+section('grader/roster.js')
+const rosterMod = require(path.join(ROOT, 'grader', 'roster.js'))
+
+test('parseNames 按行/逗号切分、去空白去重', () => {
+  assert.deepStrictEqual(rosterMod.parseNames('张三\n李四\n\n 王五 \n张三'), ['张三', '李四', '王五'])
+  assert.deepStrictEqual(rosterMod.parseNames('张三,李四，王五、赵六；钱七,孙八'), ['张三', '李四', '王五', '赵六', '钱七', '孙八'])
+  assert.deepStrictEqual(rosterMod.parseNames(''), [])
+  assert.deepStrictEqual(rosterMod.parseNames(null), [])
+})
+test('absentCandidates 返回名册中未提交者（忽略空姓名、已提交、重复）', () => {
+  const students = [{ name: '张三' }, { name: ' 李四 ' }, { name: null }, {}]
+  assert.deepStrictEqual(rosterMod.absentCandidates(['张三', '李四', '王五', ''], students), ['王五'])
+  assert.deepStrictEqual(rosterMod.absentCandidates([], students), [])
+  assert.deepStrictEqual(rosterMod.absentCandidates(['张三'], []), ['张三'])
+  assert.deepStrictEqual(rosterMod.absentCandidates(['张三', '张三'], []), ['张三'])
+})
+
+section('grader/stats.js · 名册缺交')
+test('rowsToStudents 归一 DB 行（grading_result.questions）', () => {
+  const rows = [
+    { name: '张三', score: 5, total_score: 10, grading_result: { questions: [{ q: 1, correct: true, score: 5 }] } },
+    { name: '李四', score: 0, total_score: 0, grading_result: null },
+  ]
+  const out = stats.rowsToStudents(rows)
+  assert.deepStrictEqual(out[0], { name: '张三', score: 5, totalScore: 10, questions: [{ q: 1, correct: true, score: 5 }] })
+  assert.deepStrictEqual(out[1].questions, [])
+  assert.strictEqual(out[1].totalScore, 0)
+})
+test('summaryFromRows 缺交按 0 分计入分母（2 已判 + 2 缺交 → 25%）', () => {
+  const rows = [
+    { name: '张三', score: 5, total_score: 10, grading_result: { questions: [{ q: 1, correct: true, score: 5, standardAnswer: 'A' }, { q: 2, correct: false, score: 0, standardAnswer: 'C' }] } },
+    { name: '李四', score: 5, total_score: 10, grading_result: { questions: [{ q: 1, correct: true, score: 5, standardAnswer: 'A' }] } },
+  ]
+  const s = stats.summaryFromRows(rows, ['缺交甲', '缺交乙'])
+  assert.strictEqual(s.overallAccuracy, 0.25) // (5+5)/(10+10+10+10)
+  assert.strictEqual(s.perQuestionStats[0].totalCount, 4) // 分母含 2 名缺交
+})
+test('summaryFromRows 缺交名单里的已提交学生不重复计入', () => {
+  const rows = [{ name: '张三', score: 10, total_score: 10, grading_result: { questions: [] } }]
+  const s = stats.summaryFromRows(rows, ['张三'])
+  assert.strictEqual(s.overallAccuracy, 1)
+  assert.strictEqual(s.perQuestionStats.length, 0)
+})
+test('summaryFromRows 空数据安全返回', () => {
+  assert.strictEqual(stats.summaryFromRows([], ['x']).overallAccuracy, 0)
+  assert.strictEqual(stats.summaryFromRows(null, []).overallAccuracy, 0)
 })
 
 async function runProgressAsyncTests() {
