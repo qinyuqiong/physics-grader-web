@@ -19,7 +19,7 @@
 | --- | --- |
 | `index.html` | 单页应用入口（无构建，含登录/上传向导/任务列表/任务详情四视图） |
 | `app.js` | 应用主控：向导、压缩旋转、并行上传、任务管线、闸门/判分编排、登录与启动（视图已拆至 `views/`，993 行） |
-| `config.js` | 模式开关 + 各适配器配置（`MODE = 'cloud' \| 'selfhost'`） |
+| `config.js` | 模式判定（按域名自动：`.app.workbuddy.host` → cloud，其余 → selfhost；可 `?mode=` 强制）+ 各适配器配置 |
 | `config/publicConfig.js` | 云模式真值（endpoint/publishableKey 等，已 ignore；模板见 `publicConfig.example.js`） |
 | `adapters/` | `index.js` 惰性入口 + `cloud.js`（SDK 直连）+ `local.js`（fetch 本地服务） |
 | `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径+含缺交汇总）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判，每生完成即落库）/ `grading`（判分引擎）/ `gating`（答案匹配闸门）/ `progress`（进度落库与刷新恢复）/ `roster`（名册解析与缺交候选）/ `review`（人工复核与定稿，P1-5）/ `report`（学情报告与导出：概览/逐题错误率/薄弱学生/文本·CSV，P2-1） |
@@ -69,8 +69,8 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 
 浏览器打开 `http://<服务器IP>:8731`（手机与电脑同一界面；上传走客户端压缩+并行直传）。
 
-**云模式（发布后）**：`config.js` 改 `MODE='cloud'`，确保 `config/publicConfig.js` 为激活真值；
-上线用 sites 发布并复用云 applicationId（Origin 精确匹配，否则云登录失效）。
+**云模式（发布后）**：模式自动判定（hostname 以 `.app.workbuddy.host` 结尾即 cloud），无需手改；
+确保 `config/publicConfig.js` 为激活真值；上线用 sites 发布并复用云 applicationId（Origin 精确匹配，否则云登录失效）。详见 `docs/部署与运维.md`。
 
 ## 测试
 
