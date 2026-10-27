@@ -316,7 +316,8 @@ async function runAsyncTests() {
     assert.strictEqual(out.skipped, 1)
     assert.strictEqual(out.done, 2)
     assert.strictEqual(out.failed, 0)
-    assert.deepStrictEqual(graded, [2, 3])
+    // 每生完成即落库（并发池内），顺序不保证，按集合比较
+    assert.deepStrictEqual(graded.slice().sort(), [2, 3])
   })
 
   atest('gradeTask 校验失败重判后仍败标记 failed 且不阻塞', async () => {
@@ -462,7 +463,7 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'ui/thumb.js', 'config.js', 'app.js']
+  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'ui/thumb.js', 'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
   const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
@@ -604,6 +605,101 @@ test('gateStatus 映射 ready / matching_failed', () => {
   assert.strictEqual(gating.gateStatus({ match: true }), 'ready')
   assert.strictEqual(gating.gateStatus({ match: false }), 'matching_failed')
 })
+
+/* ================= 10. progress.js（P1-3 进度落库与恢复） ================= */
+section('grader/progress.js')
+const progressMod = require(path.join(ROOT, 'grader', 'progress.js'))
+
+test('mergeProgress 保留其它阶段（gate）并覆盖 grading 字段', () => {
+  const before = { gate: { match: true, checked: 2 } }
+  const p1 = progressMod.mergeProgress(before, 'grading', { stage: 'grading', done: 0, total: 6 })
+  assert.deepStrictEqual(p1.gate, { match: true, checked: 2 })
+  assert.strictEqual(p1.grading.done, 0)
+  const p2 = progressMod.mergeProgress(p1, 'grading', { done: 3 })
+  assert.deepStrictEqual(p2.gate, { match: true, checked: 2 })
+  assert.strictEqual(p2.grading.stage, 'grading') // 未覆盖的字段保留
+  assert.strictEqual(p2.grading.done, 3)
+  assert.strictEqual(p2.grading.total, 6)
+  assert.strictEqual(p1.grading.done, 0) // 不可变，原对象不被改写
+})
+test('snapshot 计算百分比与标签；done 不超过 total', () => {
+  const s = progressMod.snapshot({ progress: { grading: { stage: 'grading', done: 3, failed: 1, total: 6 } } })
+  assert.strictEqual(s.percent, 50)
+  assert.strictEqual(s.label, '3 / 6')
+  assert.strictEqual(s.failed, 1)
+  const over = progressMod.snapshot({ progress: { grading: { stage: 'grading', done: 9, total: 6 } } })
+  assert.strictEqual(over.done, 6)
+  assert.strictEqual(over.percent, 100)
+})
+test('snapshot 无进度/零总数时安全返回', () => {
+  assert.strictEqual(progressMod.snapshot({}), null)
+  assert.strictEqual(progressMod.snapshot({ progress: {} }), null)
+  const zero = progressMod.snapshot({ progress: { grading: { stage: 'grading', done: 0, total: 0 } } })
+  assert.strictEqual(zero.percent, 0)
+  assert.strictEqual(zero.label, '')
+})
+
+async function runProgressAsyncTests() {
+  const tests = []
+  const atest = (name, fn) => tests.push({ name, fn })
+
+  atest('createProgressSaver：在途期间的多次 push 合并为一次补写，最终值不丢', async () => {
+    const calls = []
+    const saver = progressMod.createProgressSaver(async (p) => {
+      calls.push(p.done)
+      await new Promise((r) => setTimeout(r, 10))
+    })
+    saver.push({ done: 1 })
+    saver.push({ done: 2 })
+    saver.push({ done: 3 })
+    await saver.flush()
+    assert.deepStrictEqual(calls, [1, 3]) // 第一次立即写，其余合并为最新值
+  })
+
+  atest('createProgressSaver：串行化写，不并发、不乱序', async () => {
+    let concurrent = 0
+    let maxConcurrent = 0
+    const seen = []
+    const saver = progressMod.createProgressSaver(async (p) => {
+      concurrent++
+      maxConcurrent = Math.max(maxConcurrent, concurrent)
+      seen.push(p.done)
+      await new Promise((r) => setTimeout(r, 5))
+      concurrent--
+    })
+    for (let i = 1; i <= 6; i++) saver.push({ done: i })
+    await saver.flush()
+    assert.strictEqual(maxConcurrent, 1)
+    assert.strictEqual(seen[0], 1)
+    assert.strictEqual(seen[seen.length - 1], 6) // 末值必定落库
+    for (let i = 1; i < seen.length; i++) assert.ok(seen[i] > seen[i - 1], '写入顺序非单调: ' + seen.join(','))
+  })
+
+  atest('createProgressSaver：saveFn 失败不阻断后续写入', async () => {
+    let n = 0
+    const saver = progressMod.createProgressSaver(async () => {
+      n++
+      if (n === 1) throw new Error('network')
+    })
+    saver.push({ done: 1 })
+    await saver.flush()
+    saver.push({ done: 2 })
+    await saver.flush()
+    assert.strictEqual(n, 2)
+  })
+
+  for (const t of tests) {
+    try {
+      await t.fn()
+      passed++
+      console.log('  ok  ' + t.name)
+    } catch (err) {
+      failed++
+      failures.push({ name: t.name, err })
+      console.log('  FAIL ' + t.name + ' :: ' + err.message)
+    }
+  }
+}
 
 async function runGatingAsyncTests() {
   const tests = []
@@ -907,6 +1003,7 @@ async function runGradingAsyncTests() {
 runAsyncTests()
   .then(runGradingAsyncTests)
   .then(runGatingAsyncTests)
+  .then(runProgressAsyncTests)
   .then(() => {
     console.log('\n========================================')
     console.log('通过 ' + passed + ' / ' + (passed + failed) + (failed ? '，失败 ' + failed : '，全部通过'))
