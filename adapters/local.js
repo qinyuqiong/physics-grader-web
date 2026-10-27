@@ -11,8 +11,13 @@ window.LocalAdapters = function () {
     const res = await fetch(base + path, Object.assign({ credentials: 'include' }, opts))
     if (!res.ok) {
       let msg = '请求失败 (' + res.status + ')'
-      try { const j = await res.json(); if (j && j.error) msg = j.error } catch (e) { /* ignore */ }
-      throw new Error(msg)
+      const err = new Error(msg)
+      try {
+        const j = await res.json()
+        if (j && j.error) { err.message = j.error; msg = j.error }
+        if (j && j.errors) err.errors = j.errors // 字段级错误（设置页用）
+      } catch (e) { /* ignore */ }
+      throw err
     }
     return res
   }
@@ -111,5 +116,19 @@ window.LocalAdapters = function () {
     },
   }
 
-  return { auth, db, storage, llm }
+  /* ---------------- Config（设置：LLM 凭据与判分参数） ----------------
+   * 凭据保存在服务端 data/settings.json（0600），前端只拿到掩码；
+   * 保存后立即生效，无需重启服务。 */
+  const config = {
+    mode: 'selfhost',
+    async get() { return apiJson('/api/settings') },
+    async save(patch) {
+      return apiJson('/api/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+    },
+  }
+
+  return { auth, db, storage, llm, config }
 }

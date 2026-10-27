@@ -59,10 +59,12 @@
       $('#userLabel').classList.remove('hidden')
       $('#btnLogout').classList.remove('hidden')
       $('#btnRosterNav').classList.remove('hidden')
+      $('#btnSettings').classList.remove('hidden')
     } else {
       $('#userLabel').classList.add('hidden')
       $('#btnLogout').classList.add('hidden')
       $('#btnRosterNav').classList.add('hidden')
+      $('#btnSettings').classList.add('hidden')
     }
   }
 
@@ -599,10 +601,16 @@
       openTask: openTask,
       loadTasks: loadTasks,
       startAbsentFlow: function (opts) { return window.AbsentView.startAbsentFlow(opts) },
+      configAdapter: function () { return state.adapters.config },
+      // 保存设置后把判分参数写回全局配置，下一次判分立即生效
+      applyGrading: function (grading) {
+        window.APP_CONFIG = window.GraderSettings.applyGradingConfig(window.APP_CONFIG, grading)
+      },
     }
     window.AbsentView.init(host).bind()
     window.ReviewView.init(host)
     window.ReportView.init(host).bind()
+    window.SettingsView.init(host).bind()
   }
 
   /* ---------------- 确认弹窗 ---------------- */

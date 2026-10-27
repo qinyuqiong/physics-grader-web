@@ -556,6 +556,75 @@ async function setRoster(page, cls, names) {
     await page.screenshot({ path: SHOT, fullPage: true })
     check('截图已保存', true)
 
+    // ================= P4-1：设置页（凭据与判分参数） =================
+    // 注意：本段会改写服务端 settings.json，末尾必须把端点/模型/Key 恢复成 mock 配置
+    check('顶栏出现「设置」入口', (await page.$('#btnSettings')) !== null)
+    await page.click('#btnSettings')
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 8000 })
+    await page.waitForSelector('#setBase', { timeout: 8000 })
+    var setBase0 = await page.inputValue('#setBase')
+    var setModel0 = await page.inputValue('#setModel')
+    var mockPort = (MOCK || 'http://127.0.0.1:8812').split(':').pop()
+    check('设置页回显当前端点与模型（来自环境变量）',
+      setBase0.indexOf('127.0.0.1:' + mockPort) > -1 && setModel0 === 'mock-model',
+      setBase0 + ' | ' + setModel0)
+    check('已配置的 Key 只显示状态与掩码（不回显明文）',
+      (await page.textContent('#settingsBody')).indexOf('已配置') > -1)
+
+    // 改端点/模型/Key/并发 → 保存
+    await page.fill('#setBase', 'https://api.example.com/v1')
+    await page.fill('#setModel', 'gpt-test')
+    await page.fill('#setKey', 'sk-test-key-123456')
+    await page.fill('#setConcurrency', '4')
+    await page.click('#btnSaveSettings')
+    await page.waitForFunction(function () {
+      return document.querySelector('#toast').textContent.indexOf('设置已保存') > -1
+    }, { timeout: 8000 })
+    check('保存提示出现', true)
+    var setText = await page.textContent('#settingsBody')
+    check('保存后显示 Key 掩码 sk-t…3456', setText.indexOf('sk-t…3456') > -1, setText.slice(0, 120))
+    check('页面任何位置都不出现明文 Key',
+      (await page.textContent('body')).indexOf('sk-test-key-123456') === -1)
+    check('Key 输入框不回填明文', (await page.inputValue('#setKey')) === '')
+    check('来源标记变为「设置文件」', setText.indexOf('设置文件') > -1)
+    var conc = await page.evaluate(() => window.APP_CONFIG.grading.concurrency)
+    check('判分并发即时生效（APP_CONFIG=4）', conc === 4, String(conc))
+
+    // 非法端点必须被拦下
+    await page.fill('#setBase', 'ftp://bad')
+    await page.click('#btnSaveSettings')
+    await page.waitForFunction(function () {
+      return document.querySelector('#setErrors').textContent.indexOf('LLM 端点') > -1
+    }, { timeout: 8000 })
+    // 客户端校验失败时表单保留用户输入（不丢输入），是否落库要看服务端
+    var persistedBase = await page.evaluate(async () => {
+      const r = await fetch('/api/settings', { credentials: 'include' })
+      const j = await r.json()
+      return j.llm.base
+    })
+    check('非法端点被拦下且未落库（服务端仍是原值）',
+      persistedBase === 'https://api.example.com/v1', persistedBase)
+
+    // 恢复 mock 配置（否则后续判分会打到假端点）
+    await page.fill('#setBase', setBase0)
+    await page.fill('#setModel', setModel0)
+    await page.fill('#setKey', 'sk-mock-key-000')
+    await page.fill('#setConcurrency', '3')
+    await page.click('#btnSaveSettings')
+    await page.waitForFunction(function () {
+      return document.querySelector('#toast').textContent.indexOf('设置已保存') > -1
+    }, { timeout: 8000 })
+    check('已恢复为 mock 端点', (await page.inputValue('#setBase')) === setBase0)
+
+    // 清除 Key
+    await page.check('#setClearKey')
+    await page.click('#btnSaveSettings')
+    await page.waitForFunction(function () {
+      return document.querySelector('#settingsBody').textContent.indexOf('未配置') > -1
+    }, { timeout: 8000 })
+    check('勾选后清除已保存的 Key', true)
+    await page.screenshot({ path: FIX + '/v-settings.png', fullPage: true })
+
     check('全程无页面 JS 错误与失败请求（favicon/publicConfig 除外）',
       jsErrors.length === 0 && badResponses.length === 0,
       (jsErrors.slice(0, 2).join(' | ') + ' ' + badResponses.slice(0, 3).join(' | ')).slice(0, 300))

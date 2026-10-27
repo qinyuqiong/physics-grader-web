@@ -463,7 +463,7 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js',
+  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js', 'grader/settings.js',
   'ui/thumb.js', 'views/absent.js', 'views/review.js', 'views/report.js', 'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
@@ -1138,6 +1138,82 @@ test('视图模块 init 返回自身 API（可链式 init(...).bind()）', () =>
   const report = require(path.join(ROOT, 'views', 'report.js'))
   const host = { $: () => null }
   assert.strictEqual(report.init(host), report)
+})
+
+/* ================= 设置（P4-1） ================= */
+section('grader/settings.js（设置与凭据掩码）')
+const settingsMod = require(path.join(ROOT, 'grader', 'settings.js'))
+
+test('maskKey 只露首尾，中间掩码；短 Key 全掩码；空值给占位', () => {
+  assert.strictEqual(settingsMod.maskKey('sk-abcdefghijklmnopqrstuvwx'), 'sk-a…uvwx')
+  assert.strictEqual(settingsMod.maskKey('sk-short'), '••••••')
+  assert.strictEqual(settingsMod.maskKey(''), '（未设置）')
+  assert.strictEqual(settingsMod.maskKey(null), '（未设置）')
+})
+
+test('validateSettings 接受合法配置', () => {
+  const r = settingsMod.validateSettings({
+    llm: { base: 'https://api.openai.com/v1', model: 'gpt-4o', apiKey: 'sk-1234567890abcdef' },
+    grading: { concurrency: 3, maxRetries: 3, baseDelayMs: 1000 },
+  })
+  assert.strictEqual(r.ok, true, JSON.stringify(r.errors))
+  assert.deepStrictEqual(r.errors, [])
+})
+
+test('validateSettings 拦截非法端点/模型/并发/重试/退避', () => {
+  const r = settingsMod.validateSettings({
+    llm: { base: 'ftp://x', model: 'gpt 4o', apiKey: 'short' },
+    grading: { concurrency: 99, maxRetries: -1, baseDelayMs: 5 },
+  })
+  assert.strictEqual(r.ok, false)
+  const fields = r.errors.map((e) => e.field)
+  for (const f of ['llm.base', 'llm.model', 'llm.apiKey', 'grading.concurrency', 'grading.maxRetries', 'grading.baseDelayMs']) {
+    assert.ok(fields.includes(f), '缺少字段错误：' + f + ' → ' + JSON.stringify(fields))
+  }
+})
+
+test('mergeSettings：空 Key 表示不改；clearApiKey 才清除', () => {
+  const cur = { llm: { base: 'https://a/v1', model: 'm1', apiKey: 'sk-original-key' }, grading: { concurrency: 3 } }
+  const m1 = settingsMod.mergeSettings(cur, { llm: { base: 'https://b/v1', apiKey: '' } })
+  assert.strictEqual(m1.next.llm.apiKey, 'sk-original-key')
+  assert.strictEqual(m1.next.llm.base, 'https://b/v1')
+  assert.ok(m1.changed.includes('llm.base'))
+  const m2 = settingsMod.mergeSettings(cur, { llm: { apiKey: 'sk-new-key-123' } })
+  assert.strictEqual(m2.next.llm.apiKey, 'sk-new-key-123')
+  const m3 = settingsMod.mergeSettings(cur, { llm: { clearApiKey: true } })
+  assert.strictEqual(m3.next.llm.apiKey, '')
+  assert.ok(m3.changed.includes('llm.apiKey'))
+})
+
+test('mergeSettings：grading 缺省字段不覆盖（部分更新）', () => {
+  const cur = { llm: { base: 'x', model: 'm', apiKey: '' }, grading: { concurrency: 3, maxRetries: 3, baseDelayMs: 1000 } }
+  const m = settingsMod.mergeSettings(cur, { grading: { concurrency: 5 } })
+  assert.strictEqual(m.next.grading.concurrency, 5)
+  assert.strictEqual(m.next.grading.maxRetries, 3)
+  assert.strictEqual(m.next.grading.baseDelayMs, 1000)
+})
+
+test('applyGradingConfig 把判分参数写回配置（不可变）', () => {
+  const cfg = { mode: 'selfhost', grading: { concurrency: 3, maxRetries: 3, baseDelayMs: 1000 } }
+  const next = settingsMod.applyGradingConfig(cfg, { concurrency: 5, maxRetries: 2 })
+  assert.strictEqual(next.grading.concurrency, 5)
+  assert.strictEqual(next.grading.maxRetries, 2)
+  assert.strictEqual(next.grading.baseDelayMs, 1000)
+  assert.strictEqual(cfg.grading.concurrency, 3) // 原对象不变
+})
+
+test('describeSources 区分「设置文件」与「环境变量」来源', () => {
+  const withFile = settingsMod.describeSources({ llm: { base: 'https://x/v1' } }, { llm: { base: 'https://env/v1' } })
+  assert.strictEqual(withFile.llm.base, 'settings')
+  const envOnly = settingsMod.describeSources({}, { llm: { base: 'https://env/v1' } })
+  assert.strictEqual(envOnly.llm.base, 'env')
+})
+
+test('publicView 永不返回明文 Key', () => {
+  const v = settingsMod.publicView({ llm: { base: 'https://x/v1', model: 'm', apiKey: 'sk-supersecret-1234' }, grading: { concurrency: 3 } })
+  assert.strictEqual(JSON.stringify(v).indexOf('sk-supersecret'), -1, '明文 Key 泄漏')
+  assert.strictEqual(v.llm.apiKeyMasked, 'sk-s…1234')
+  assert.strictEqual(v.llm.apiKeySet, true)
 })
 
 /* ================= 班级学情报告（P2-1） ================= */

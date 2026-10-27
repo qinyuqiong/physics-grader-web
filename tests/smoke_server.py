@@ -226,6 +226,68 @@ def main():
             else:
                 check('敏感路径被拒 %s → 404' % p, st == 404, st)
 
+        print('\n== 冒烟：设置（API Key 与判分参数）==')
+        # 未登录不得读写设置
+        s, _, _ = req('GET', '/api/settings')
+        check('未登录读设置 401', s == 401, s)
+        s, _, _ = req('PUT', '/api/settings', body={'llm': {'apiKey': 'sk-leak-123456789'}})
+        check('未登录写设置 401', s == 401, s)
+
+        s, _, b = req('GET', '/api/settings', headers=AUTH)
+        j = json.loads(b)
+        check('读设置 200 且含结构', s == 200 and 'llm' in j and 'grading' in j, s)
+        check('读设置只给掩码不回明文 Key',
+              'apiKey' not in json.dumps(j.get('llm', {})) or j['llm'].get('apiKeySet') is not None,
+              json.dumps(j.get('llm', {}))[:120])
+        check('设置含来源标记（settings/env）',
+              j.get('sources', {}).get('llm', {}).get('base') in ('settings', 'env'),
+              json.dumps(j.get('sources', {})))
+
+        # 非法输入必须被拦
+        s, _, b = req('PUT', '/api/settings', body={'llm': {'base': 'ftp://x'}}, headers=AUTH)
+        check('非法端点被拒 400 且带字段错误', s == 400 and 'errors' in json.loads(b), s)
+        s, _, b = req('PUT', '/api/settings', body={'grading': {'concurrency': 99}}, headers=AUTH)
+        check('非法并发被拒 400', s == 400, s)
+
+        # 合法保存：端点 / 模型 / Key / 判分参数
+        KEY = 'sk-abcdefghijklmnopqrstuvwx'
+        s, _, b = req('PUT', '/api/settings', body={
+            'llm': {'base': 'https://api.example.com/v1', 'model': 'gpt-test', 'apiKey': KEY},
+            'grading': {'concurrency': 5, 'maxRetries': 2, 'baseDelayMs': 500},
+        }, headers=AUTH)
+        j = json.loads(b)
+        check('保存设置 200', s == 200, s)
+        check('保存后回显新端点与模型',
+              j['llm']['base'] == 'https://api.example.com/v1' and j['llm']['model'] == 'gpt-test',
+              json.dumps(j.get('llm', {}))[:120])
+        check('掩码口径与前端一致（sk-a…uvwx）', j['llm']['apiKeyMasked'] == 'sk-a…uvwx', j['llm']['apiKeyMasked'])
+        check('响应中不含明文 Key', KEY not in b.decode('utf-8'))
+        check('判分参数已保存', j['grading']['concurrency'] == 5 and j['grading']['baseDelayMs'] == 500,
+              json.dumps(j.get('grading', {})))
+
+        # 落盘：settings.json 存在且权限收紧
+        sp = os.path.join(tmp, 'settings.json')
+        check('settings.json 已落盘', os.path.isfile(sp), sp)
+        if os.path.isfile(sp):
+            raw = open(sp, encoding='utf-8').read()
+            check('落盘内容含明文 Key（仅在本机）', KEY in raw)
+            if os.name != 'nt':
+                check('settings.json 权限 0600', oct(os.stat(sp).st_mode & 0o777) == '0o600',
+                      oct(os.stat(sp).st_mode & 0o777))
+
+        # 空 Key 表示不改；clearApiKey 才清除
+        s, _, b = req('PUT', '/api/settings', body={'llm': {'base': 'https://api2.example.com/v1', 'apiKey': ''}}, headers=AUTH)
+        j = json.loads(b)
+        check('空 Key 不覆盖原值', j['llm']['apiKeyMasked'] == 'sk-a…uvwx', j['llm']['apiKeyMasked'])
+        check('其余字段照常更新', j['llm']['base'] == 'https://api2.example.com/v1', j['llm']['base'])
+
+        s, _, b = req('PUT', '/api/settings', body={'llm': {'clearApiKey': True}}, headers=AUTH)
+        j = json.loads(b)
+        check('clearApiKey 清除 Key', j['llm']['apiKeyMasked'] == '（未设置）' and j['llm']['apiKeySet'] is False,
+              json.dumps(j.get('llm', {}))[:120])
+        s, _, b = req('GET', '/api/llm/models', headers=AUTH)
+        check('无 Key 时模型列表为空', json.loads(b).get('models') == [], b[:120])
+
         print('\n== 冒烟：登出与未登录 ==')
         s, _, _ = req('DELETE', '/api/session', headers=AUTH)
         check('登出 204', s == 204, s)
