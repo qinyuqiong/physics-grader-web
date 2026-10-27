@@ -116,7 +116,7 @@
               '<td><span class="lv ' + x.level + '">' + ({ hard: '重讲', watch: '关注', ok: '通过' }[x.level] || '') + '</span></td>' +
               '<td>' + h.escapeHtml(x.wrongNames.join('、') || '—') + '</td></tr>'
           }).join('') + '</tbody></table>'
-        : '<p class="muted" style="margin-top:6px">暂无逐题数据（还没有学生出分）。</p>') +
+        : '<div class="empty" style="margin-top:8px"><b>还没有逐题数据</b>判分完成后这里会出现每题的正确率。</div>') +
       '</div>'
 
     if (report.weakStudents.length) {
@@ -141,7 +141,7 @@
         ? '<div style="margin-top:8px">' + report.absentNames.map(function (n) {
           return '<span class="st failed" style="margin:2px 6px 2px 0">' + h.escapeHtml(n) + '</span>'
         }).join('') + '</div>'
-        : '<p class="muted" style="margin-top:6px">未标记缺交。</p>') +
+        : '<div class="empty" style="margin-top:8px"><b>未标记缺交</b>点「缺交确认」按名册核对，缺交按 0 分计入统计。</div>') +
       '</div>'
 
     h.$('#reportBody').innerHTML = html
@@ -153,13 +153,13 @@
 
   function open(taskId) {
     const h = need()
-    h.$('#reportBody').innerHTML = '<p class="muted">加载中…</p>'
+    h.$('#reportBody').innerHTML = '<span class="sk w40"></span><span class="sk w80"></span><span class="sk w60"></span>'
     h.showView('report')
     return Promise.all([h.db().getTask(taskId), h.db().listStudents(taskId)]).then(function (rs) {
       render(rs[0], rs[1])
     }).catch(function (e) {
-      h.$('#reportBody').innerHTML = '<p style="color:#b91c1c">报告生成失败：' +
-        h.escapeHtml(e && e.message ? e.message : e) + '</p>'
+      h.$('#reportBody').innerHTML = '<div class="empty" style="border-color:#f2c9c3">' +
+        '<b style="color:#a92a1f">报告生成失败</b>' + h.escapeHtml(e && e.message ? e.message : e) + '</div>'
     })
   }
 

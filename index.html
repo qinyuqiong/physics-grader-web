@@ -4,105 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>物理作业批改 · Web 工作台</title>
-<style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;background:#f5f6f8;color:#1f2328;font-size:14px;line-height:1.6}
-header{background:#fff;border-bottom:1px solid #e5e7eb;padding:10px 20px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:20}
-header h1{font-size:17px}
-.badge{border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
-.badge.cloud{background:#e7f6ec;color:#15803d}
-.badge.selfhost{background:#fef3c7;color:#b45309}
-header .sp{flex:1}
-header button{font-size:12px}
-main{max-width:1080px;margin:0 auto;padding:20px}
-button{font-family:inherit;cursor:pointer}
-.btn{border:1px solid #d1d5db;background:#fff;border-radius:8px;padding:8px 16px;font-size:13px}
-.btn:hover{background:#f3f4f6}
-.btn-primary{background:#2563eb;border-color:#2563eb;color:#fff}
-.btn-primary:hover{background:#1d4ed8}
-.btn-primary:disabled{background:#93c5fd;border-color:#93c5fd;cursor:not-allowed}
-.btn-bad{background:#dc2626;border-color:#dc2626;color:#fff}
-.btn-sm{padding:4px 10px;font-size:12px}
-input[type=text],input[type=password],input[type=tel],input[type=number]{border:1px solid #d1d5db;border-radius:8px;padding:8px 12px;font-size:14px;font-family:inherit;width:100%;max-width:320px}
-label{display:block;font-size:13px;font-weight:600;color:#374151;margin:14px 0 6px}
-.card{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:18px;margin:14px 0;box-shadow:0 1px 2px rgba(16,24,40,.05)}
-.hidden{display:none!important}
-.muted{color:#636b74;font-size:12.5px}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.grow{flex:1}
-/* stepper */
-.stepper{display:flex;gap:8px;margin:6px 0 18px;flex-wrap:wrap}
-.step{flex:1;min-width:140px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;font-size:12.5px;color:#636b74}
-.step b{display:block;font-size:13px;color:#1f2328}
-.step.active{border-color:#2563eb;background:#eff6ff;color:#1d4ed8}
-.step.done{border-color:#86efac;background:#f0fdf4;color:#15803d}
-.step.done b{color:#15803d}
-/* thumbs */
-.thumbs{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
-.thumb{position:relative;width:110px;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff}
-.thumb img{width:100%;height:82px;object-fit:cover;display:block;transition:transform .18s ease-out}
-@media (prefers-reduced-motion: reduce){.thumb img{transition:none}}
-.thumb .t{font-size:11px;color:#636b74;padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.thumb .x{position:absolute;top:2px;right:2px;width:20px;height:20px;border:none;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:12px;line-height:20px;padding:0}
-.thumb .rot{position:absolute;left:2px;bottom:26px;font-size:10px;padding:1px 6px;border-radius:4px;border:none;background:rgba(37,99,235,.9);color:#fff}
-.thumb .warn{position:absolute;left:2px;top:2px;font-size:10px;padding:1px 6px;border-radius:4px;background:#fef3c7;color:#b45309;border:1px solid #f0d9b5}
-.drop{border:2px dashed #cbd5e1;border-radius:10px;padding:22px;text-align:center;color:#636b74;background:#fafbfc;margin-top:6px}
-.drop.over{border-color:#2563eb;background:#eff6ff}
-/* progress */
-.pbar{height:8px;background:#e5e7eb;border-radius:99px;overflow:hidden}
-.pbar>i{display:block;height:100%;background:#2563eb;border-radius:99px;transition:width .2s}
-.stagebar{display:flex;gap:4px;margin:10px 0}
-.stagebar span{flex:1;text-align:center;font-size:11px;padding:4px 2px;border-radius:6px;background:#f1f5f9;color:#64748b;border:1px solid #e2e8f0}
-.stagebar span.on{background:#fde68a;border-color:#f59e0b;color:#92400e;font-weight:700}
-.stagebar span.done{background:#dcfce7;border-color:#86efac;color:#15803d}
-/* table */
-table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
-.tb th,.tb td{border:1px solid #e5e7eb;padding:7px 10px;text-align:left}
-.tb th{background:#f0f3f8;font-weight:600}
-.tb tr:nth-child(even) td{background:#fafbfc}
-.st{display:inline-block;border-radius:4px;padding:0 7px;font-size:11.5px;font-weight:600}
-.st.uploaded{background:#e0e7ff;color:#4338ca}.st.grading{background:#fde68a;color:#92400e}
-.st.graded{background:#dcfce7;color:#15803d}.st.review{background:#f3e8ff;color:#7e22ce}
-.st.matching_failed{background:#fee2e2;color:#b91c1c}
-.st.pending{background:#f1f5f9;color:#475569}.st.failed{background:#fee2e2;color:#b91c1c}
-.grade-err{color:#b91c1c;font-size:12px;margin-top:6px}
-.gate-ok{color:#15803d;font-weight:600}.gate-bad{color:#b91c1c;font-weight:600}
-/* 学情报告 */
-.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin-top:12px}
-.stat{background:#fff;border:1px solid #e5e7eb;border-left:3px solid #cbd5e1;border-radius:8px;padding:10px 12px}
-.stat b{display:block;font-size:22px;line-height:1.25;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.stat span{font-size:11.5px;color:#636b74}
-.stat.ok{border-left-color:#15803d}.stat.warn{border-left-color:#f59e0b}.stat.bad{border-left-color:#dc2626}
-.tb td.num,.tb th.num{text-align:right;font-variant-numeric:tabular-nums}
-.lv{display:inline-block;border-radius:4px;padding:0 6px;font-size:11.5px;font-weight:600}
-.lv.hard{background:#fee2e2;color:#b91c1c}.lv.watch{background:#fef3c7;color:#b45309}.lv.ok{background:#dcfce7;color:#15803d}
-.rep-note{font-size:12.5px;color:#636b74;margin-top:8px}
-.rep-list{margin:8px 0 0;padding-left:18px;font-size:13px}
-.rep-list li{margin:3px 0}
-/* 打印：只保留报告正文（去掉导航与按钮） */
-@media print{
-  body{background:#fff}
-  header,.btn,#toast{display:none!important}
-  main{max-width:none;padding:0}
-  .card{break-inside:avoid;box-shadow:none;margin:10px 0}
-  .statgrid{gap:8px}
-}
-/* toast / modal */
-#toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%);background:#1f2328;color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:80vw}
-#toast.show{opacity:.95}
-#modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:40}
-#modal .box{background:#fff;border-radius:12px;padding:20px;max-width:520px;width:92%;max-height:80vh;overflow:auto}
-#modal .box h3{font-size:16px;margin-bottom:10px}
-#modal .actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
-.imgs{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
-.imgs img{width:96px;height:72px;object-fit:cover;border:1px solid #e5e7eb;border-radius:6px}
-.stu{border:1px solid #e5e7eb;border-radius:10px;padding:12px 14px;margin:10px 0;background:#fff}
-.stu h5{font-size:13.5px;margin-bottom:6px}
-.imgbox{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
-.imgbox figure{width:110px}
-.imgbox img{width:110px;height:84px;object-fit:cover;border:1px solid #e5e7eb;border-radius:6px;display:block}
-.imgbox figcaption{font-size:11px;color:#636b74;margin-top:2px}
-</style>
+<!-- 样式：设计令牌 + 组件样式（工业实用方向，离线自托管，不引 CDN 字体） -->
+<link rel="stylesheet" href="styles/app.css">
 </head>
 <body>
 <header>
@@ -209,7 +112,7 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
       <button class="btn" id="btnRefreshTasks">刷新</button>
     </div>
     <table class="tb"><thead><tr><th>任务</th><th>班级</th><th>次数</th><th>学生数</th><th>状态</th><th>创建时间</th></tr></thead>
-      <tbody id="taskRows"><tr><td colspan="6" class="muted">加载中…</td></tr></tbody></table>
+      <tbody id="taskRows"><tr><td colspan="6"><span class="sk w40"></span><span class="sk w80"></span></td></tr></tbody></table>
   </section>
 
   <!-- 任务详情 -->
@@ -237,11 +140,11 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
     <div id="reviewBox" class="card hidden"></div>
     <div class="card">
       <h4>标准答案图</h4>
-      <div class="imgs" id="stdImgs"><span class="muted">加载中…</span></div>
+      <div class="imgs" id="stdImgs"><span class="sk sk-card" style="width:96px;height:72px"></span><span class="sk sk-card" style="width:96px;height:72px"></span></div>
     </div>
     <div class="card">
       <h4>学生答卷</h4>
-      <div id="stuDetail"><span class="muted">加载中…</span></div>
+      <div id="stuDetail"><span class="sk w60"></span><span class="sk w80"></span><span class="sk w40"></span></div>
     </div>
   </section>
   <!-- 班级名册 -->
@@ -271,7 +174,7 @@ table.tb{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
       <button class="btn btn-sm" id="btnCsvScores" type="button">下载成绩 CSV</button>
       <button class="btn btn-sm" id="btnPrintReport" type="button">打印</button>
     </div>
-    <div id="reportBody"><p class="muted">加载中…</p></div>
+    <div id="reportBody"><span class="sk w40"></span><span class="sk w80"></span><span class="sk w60"></span></div>
   </section>
 </main>
 

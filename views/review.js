@@ -44,7 +44,7 @@
       (canFinalize ? '<button class="btn btn-sm btn-primary" id="btnFinalize" type="button">定稿并写入班级统计</button>' : '') +
       '</div>'
     if (!list.length) {
-      html += '<p class="muted" style="margin-top:6px">无需复核：全部学生均已出分且姓名置信度高。</p>'
+      html += '<div class="empty" style="margin-top:8px"><b>无需复核</b>全部学生均已出分且姓名置信度高。</div>'
     } else {
       html += list.map(function (s) {
         return '<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed #e5e7eb">' +

@@ -91,6 +91,38 @@ async function setRoster(page, cls, names) {
     await page.waitForSelector('#loginLocal:not(.hidden)', { timeout: 10000 })
     await page.waitForSelector('#modeBadge:not(.hidden)', { timeout: 5000 })
     check('boot 完成且模式徽章=自部署', (await page.textContent('#modeBadge')).includes('自部署'))
+
+    // ================= P3-1：视觉令牌已生效（防回退成通用样式） =================
+    var design = await page.evaluate(() => {
+      const root = getComputedStyle(document.documentElement)
+      const body = getComputedStyle(document.body)
+      const btn = document.querySelector('#btnNewTask')
+      const badge = document.querySelector('#modeBadge')
+      const bs = getComputedStyle(btn)
+      return {
+        accent: root.getPropertyValue('--accent').trim(),
+        ink: root.getPropertyValue('--ink').trim(),
+        radiusToken: root.getPropertyValue('--r').trim(),
+        bodyImage: body.backgroundImage,
+        btnRadius: bs.borderTopLeftRadius,
+        btnMinH: bs.minHeight,
+        badgeFont: getComputedStyle(badge).fontFamily,
+        bodyFont: body.fontFamily,
+      }
+    })
+    check('设计令牌就位（--accent=#17456e / --ink=#14181b / --r=3px）',
+      design.accent === '#17456e' && design.ink === '#14181b' && design.radiusToken === '3px',
+      JSON.stringify(design).slice(0, 160))
+    check('纸面网格氛围层已应用（repeating-linear-gradient）',
+      design.bodyImage.indexOf('repeating-linear-gradient') > -1, design.bodyImage.slice(0, 60))
+    check('按钮走令牌圆角 3px（非 8~12px 圆角 SaaS 观感）', design.btnRadius === '3px', design.btnRadius)
+    check('主按钮触控高度 ≥36px（窄屏升 44px）',
+      parseFloat(design.btnMinH) >= 36, design.btnMinH)
+    check('状态徽标使用等宽字体（仪表盘读数感）',
+      /Mono|monospace|Consolas/i.test(design.badgeFont), design.badgeFont)
+    check('正文不依赖 CDN 字体（离线可用）',
+      /Source Han Sans|Noto Sans|PingFang|Microsoft YaHei/.test(design.bodyFont) &&
+      !/https?:/.test(design.bodyFont), design.bodyFont)
     await page.fill('#password', PASSWORD)
     await page.click('#btnPwdLogin')
     await page.waitForSelector('#view-tasks:not(.hidden)', { timeout: 8000 })
@@ -461,6 +493,26 @@ async function setRoster(page, cls, names) {
       qRows.length === 2 && (await qRows[0].textContent()).trim().indexOf('2') === 0, 'rows=' + qRows.length)
     check('薄弱学生列出王小明（5/10）', repText.includes('王小明') && repText.includes('5/10'))
     check('未标记缺交时给出提示', repText.includes('未标记缺交'))
+    var reportStyle = await page.evaluate(() => {
+      const stat = document.querySelector('#reportBody .stat b')
+      const card = document.querySelector('#reportBody .card')
+      const numCell = document.querySelector('#reportBody .tb td.num')
+      return {
+        statFont: getComputedStyle(stat).fontFamily,
+        statNums: getComputedStyle(stat).fontVariantNumeric,
+        statSize: getComputedStyle(stat).fontSize,
+        counter: getComputedStyle(card).counterIncrement,
+        numCellFont: numCell ? getComputedStyle(numCell).fontFamily : '',
+      }
+    })
+    check('统计读数等宽 + tabular-nums（数字对齐不跳动）',
+      /Mono|monospace|Consolas/i.test(reportStyle.statFont) &&
+      reportStyle.statNums.indexOf('tabular-nums') > -1, JSON.stringify(reportStyle).slice(0, 140))
+    check('统计读数 26px（仪表盘主读数）', reportStyle.statSize === '26px', reportStyle.statSize)
+    check('报告卡带序号计数（01/02/03…）',
+      reportStyle.counter.indexOf('rep') > -1, reportStyle.counter)
+    check('逐题表数值列等宽字体',
+      /Mono|monospace|Consolas/i.test(reportStyle.numCellFont), reportStyle.numCellFont)
     check('打印入口存在（走浏览器打印，含专用打印样式）',
       (await page.$('#btnPrintReport')) !== null)
 
