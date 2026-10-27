@@ -463,7 +463,7 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'ui/thumb.js', 'config.js', 'app.js']
+  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'ui/thumb.js', 'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
   const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
@@ -686,6 +686,69 @@ test('summaryFromRows 缺交名单里的已提交学生不重复计入', () => {
 test('summaryFromRows 空数据安全返回', () => {
   assert.strictEqual(stats.summaryFromRows([], ['x']).overallAccuracy, 0)
   assert.strictEqual(stats.summaryFromRows(null, []).overallAccuracy, 0)
+})
+
+/* ================= 12. review.js（P1-5 人工复核） ================= */
+section('grader/review.js')
+const reviewMod = require(path.join(ROOT, 'grader', 'review.js'))
+
+test('reviewReasons 覆盖 判分失败/异常/姓名待确认/缺姓名/分数不一致', () => {
+  assert.deepStrictEqual(reviewMod.reviewReasons({ grading_status: 'failed' }).map((r) => r.code), ['failed'])
+  assert.deepStrictEqual(reviewMod.reviewReasons({ grading_status: 'pending', error_summary: '取图失败' }).map((r) => r.code), ['error'])
+  assert.deepStrictEqual(
+    reviewMod.reviewReasons({ grading_status: 'graded', name: '李柯', name_confidence: 'low', grading_result: { score: 5, questions: [{ q: 1, score: 5 }] } }).map((r) => r.code),
+    ['name'])
+  assert.deepStrictEqual(
+    reviewMod.reviewReasons({ grading_status: 'graded', name: null, name_confidence: 'high', grading_result: { score: 0, questions: [] } }).map((r) => r.code),
+    ['noname'])
+  assert.deepStrictEqual(
+    reviewMod.reviewReasons({ grading_status: 'graded', name: '李柯', name_confidence: 'high', grading_result: { score: 9, questions: [{ q: 1, score: 5 }, { q: 2, score: 0 }] } }).map((r) => r.code),
+    ['sum'])
+})
+test('reviewReasons 干净学生为空；reviewList 只保留需复核者（按 idx 升序）', () => {
+  const clean = { idx: 1, grading_status: 'graded', name: '张三', name_confidence: 'high', grading_result: { score: 5, questions: [{ q: 1, score: 5 }] } }
+  assert.deepStrictEqual(reviewMod.reviewReasons(clean), [])
+  const dirty = { idx: 3, grading_status: 'graded', name: '李柯', name_confidence: 'low', grading_result: { score: 5, questions: [] } }
+  const failed = { idx: 2, grading_status: 'failed' }
+  assert.deepStrictEqual(reviewMod.reviewList([dirty, clean, failed]).map((s) => s.idx), [2, 3])
+})
+test('applyQuestionScores 按逐题编辑重算总分与对错，不可变', () => {
+  const result = {
+    score: 5, totalScore: 10,
+    questions: [
+      { q: 1, correct: true, score: 5, studentAnswer: 'A', standardAnswer: 'A' },
+      { q: 2, correct: false, score: 0, studentAnswer: 'B', standardAnswer: 'C' },
+    ],
+  }
+  const next = reviewMod.applyQuestionScores(result, [{ score: 3, correct: true }, { score: 4, correct: true }])
+  assert.strictEqual(next.score, 7)
+  assert.strictEqual(next.questions[0].score, 3)
+  assert.strictEqual(next.questions[1].correct, true)
+  assert.strictEqual(next.totalScore, 10) // 满分不变
+  assert.strictEqual(result.score, 5) // 原对象不被改写
+  assert.strictEqual(result.questions[1].score, 0)
+})
+test('applyQuestionScores 缺省编辑保留原值、负分归零', () => {
+  const result = { score: 2, totalScore: 4, questions: [{ q: 1, correct: true, score: 2 }, { q: 2, correct: true, score: 0 }] }
+  const next = reviewMod.applyQuestionScores(result, [{}, { score: -1 }])
+  assert.strictEqual(next.questions[0].score, 2)
+  assert.strictEqual(next.questions[1].score, 0)
+  assert.strictEqual(next.questions[1].correct, false)
+  assert.strictEqual(next.score, 2)
+})
+test('classSummary 汇总含缺交并带定稿元信息', () => {
+  const rows = [
+    { name: '张三', grading_status: 'graded', score: 5, total_score: 10, grading_result: { questions: [{ q: 1, score: 5, correct: true, standardAnswer: 'A' }] } },
+    { name: '李四', grading_status: 'graded', score: 5, total_score: 10, grading_result: { questions: [{ q: 1, score: 5, correct: true, standardAnswer: 'A' }] } },
+    { name: '待判', grading_status: 'pending', score: null, total_score: null },
+  ]
+  const s = reviewMod.classSummary(rows, ['缺交甲', '缺交乙'], '2026-10-27T01:00:00Z')
+  assert.strictEqual(s.overallAccuracy, 0.25) // 10 / 40
+  assert.strictEqual(s.gradedCount, 2)
+  assert.strictEqual(s.absentCount, 2)
+  assert.strictEqual(s.ungradedCount, 1) // 待判 1 人未计入
+  assert.strictEqual(s.finalizedAt, '2026-10-27T01:00:00Z')
+  assert.ok(Array.isArray(s.perQuestionStats) && s.perQuestionStats.length === 1)
 })
 
 async function runProgressAsyncTests() {
