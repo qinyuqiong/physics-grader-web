@@ -37,6 +37,7 @@ APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # physic
 DATA_DIR = os.environ.get('GRADER_DATA_DIR', os.path.join(APP_ROOT, 'data'))
 FILES_DIR = os.path.join(DATA_DIR, 'files')
 DB_PATH = os.path.join(DATA_DIR, 'app.db')
+SETTINGS_PATH = os.path.join(DATA_DIR, 'settings.json')
 
 HOST = os.environ.get('HOST', '0.0.0.0')
 PORT = int(os.environ.get('PORT', '8731'))
@@ -78,6 +79,171 @@ def static_serve_ok(rel):
     if parts[-1].lower() in STATIC_DENY_NAMES:
         return False
     return os.path.splitext(rel)[1].lower() in STATIC_EXT
+
+
+# ---------------- 设置（settings.json） ----------------
+# 优先级：设置文件 > 环境变量 > 内置默认。
+# 明文 API Key 只落在这一个文件（0600 权限，data/ 已 gitignore），对外一律只给掩码。
+# 掩码规则与 grader/settings.js 的 maskKey 必须一致（冒烟用固定 Key 断言两端口径相同）。
+
+def mask_key(key):
+    s = key or ''
+    if not s:
+        return '（未设置）'
+    if len(s) < 12:
+        return '••••••'
+    return s[:4] + '…' + s[-4:]
+
+
+def load_settings():
+    """读取设置文件；不存在或损坏时返回空（不因配置问题让服务起不来）"""
+    try:
+        with open(SETTINGS_PATH, encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        return {}
+
+
+def save_settings(data):
+    """原子写设置文件（临时文件 + rename），权限 0600"""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = SETTINGS_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, SETTINGS_PATH)
+
+
+def effective_llm():
+    """生效的 LLM 配置：设置文件优先，其次环境变量。返回 {base, apiKey, model, source}"""
+    s = load_settings()
+    sl = s.get('llm') or {}
+    base = (sl.get('base') or OPENAI_BASE or '').rstrip('/')
+    # 语义：设置文件里「有 apiKey 这个键」即为显式取值（空串＝用户主动清除，不再回落环境变量）；
+    #       完全没有该键才回落环境变量。
+    if 'apiKey' in sl:
+        api_key = sl.get('apiKey') or ''
+    else:
+        api_key = OPENAI_API_KEY
+    model = sl.get('model') or OPENAI_MODEL
+    source = {
+        'base': 'settings' if sl.get('base') else 'env',
+        'model': 'settings' if sl.get('model') else 'env',
+        'apiKey': ('settings' if 'apiKey' in sl else ('env' if OPENAI_API_KEY else 'default')),
+    }
+    return {'base': base, 'apiKey': api_key, 'model': model, 'source': source}
+
+
+def validate_settings_patch(patch):
+    """校验设置补丁，返回错误列表 [{field, msg}]（规则与 grader/settings.js 一致）"""
+    errors = []
+    p = patch or {}
+    llm = p.get('llm') or {}
+    gr = p.get('grading') or {}
+    base = llm.get('base')
+    if base:
+        b = str(base).strip()
+        if not re.match(r'^https?://\S+$', b):
+            errors.append({'field': 'llm.base', 'msg': 'LLM 端点须是 http:// 或 https:// 开头的完整地址'})
+        elif len(b) > 200:
+            errors.append({'field': 'llm.base', 'msg': 'LLM 端点过长（上限 200 字符）'})
+    model = llm.get('model')
+    if model:
+        m = str(model).strip()
+        if re.search(r'\s', m):
+            errors.append({'field': 'llm.model', 'msg': '模型 ID 不能含空格'})
+        elif len(m) > 100:
+            errors.append({'field': 'llm.model', 'msg': '模型 ID 过长（上限 100 字符）'})
+    key = llm.get('apiKey')
+    if key:
+        k = str(key)
+        if len(k) < 8:
+            errors.append({'field': 'llm.apiKey', 'msg': 'API Key 长度不足（至少 8 位）'})
+        elif len(k) > 200:
+            errors.append({'field': 'llm.apiKey', 'msg': 'API Key 过长'})
+    for field, lo, hi in (('concurrency', 1, 8), ('maxRetries', 0, 5), ('baseDelayMs', 100, 10000)):
+        v = gr.get(field)
+        if v is None or v == '':
+            continue
+        try:
+            iv = int(v)
+        except (TypeError, ValueError):
+            errors.append({'field': 'grading.' + field, 'msg': '须为整数'})
+            continue
+        if iv < lo or iv > hi:
+            errors.append({'field': 'grading.' + field, 'msg': '须为 %d~%d 的整数' % (lo, hi)})
+    return errors
+
+
+def merge_settings(cur, patch):
+    """部分合并设置；空 Key 表示不改，clearApiKey=true 才清除。返回 (next, changed)"""
+    c = cur or {}
+    nxt = {
+        'llm': dict(c.get('llm') or {}),
+        'grading': dict(c.get('grading') or {'concurrency': 3, 'maxRetries': 3, 'baseDelayMs': 1000}),
+    }
+    changed = []
+    pl = (patch or {}).get('llm') or {}
+    if pl.get('base'):
+        b = str(pl['base']).strip()
+        if b != nxt['llm'].get('base'):
+            nxt['llm']['base'] = b
+            changed.append('llm.base')
+    if pl.get('model'):
+        m = str(pl['model']).strip()
+        if m != nxt['llm'].get('model'):
+            nxt['llm']['model'] = m
+            changed.append('llm.model')
+    if pl.get('clearApiKey') is True:
+        if nxt['llm'].get('apiKey'):
+            nxt['llm']['apiKey'] = ''
+            changed.append('llm.apiKey')
+    elif pl.get('apiKey'):
+        k = str(pl['apiKey'])
+        if k != nxt['llm'].get('apiKey'):
+            nxt['llm']['apiKey'] = k
+            changed.append('llm.apiKey')
+    pg = (patch or {}).get('grading') or {}
+    for f in ('concurrency', 'maxRetries', 'baseDelayMs'):
+        v = pg.get(f)
+        if v is None or v == '':
+            continue
+        try:
+            iv = int(v)
+        except (TypeError, ValueError):
+            continue
+        if iv != nxt['grading'].get(f):
+            nxt['grading'][f] = iv
+            changed.append('grading.' + f)
+    return nxt, changed
+
+
+def settings_public_view():
+    """对外视图：只给掩码，永不回明文 Key"""
+    s = load_settings()
+    eff = effective_llm()
+    gr = s.get('grading') or {}
+    return {
+        'llm': {
+            'base': eff['base'],
+            'model': eff['model'],
+            'apiKeySet': bool(eff['apiKey']),
+            'apiKeyMasked': mask_key(eff['apiKey']),
+        },
+        'grading': {
+            'concurrency': int(gr.get('concurrency', 3)),
+            'maxRetries': int(gr.get('maxRetries', 3)),
+            'baseDelayMs': int(gr.get('baseDelayMs', 1000)),
+        },
+        'sources': {'llm': eff['source']},  # 与 grader/settings.js 的 describeSources 同构
+        'editable': True,
+    }
 
 
 # ---------------- 存储 ----------------
@@ -284,6 +450,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if not self._require_session():
             return
+        if path == '/api/settings':
+            return self._save_settings()
         m = re.match(r'^/api/db/rosters/(.+)$', path)
         if m:
             return self._save_roster(urllib.parse.unquote(m.group(1)))
@@ -312,10 +480,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/api/db/tasks':
             return self._list_tasks()
         if path == '/api/llm/models':
+            eff = effective_llm()
             models = []
-            if OPENAI_API_KEY:
-                models.append({'id': OPENAI_MODEL, 'name': '本地模型（OpenAI 兼容）', 'supportsImages': True})
+            if eff['apiKey']:
+                models.append({'id': eff['model'], 'name': '本地模型（OpenAI 兼容）', 'supportsImages': True})
             return self._send_json({'models': models})
+        if path == '/api/settings':
+            return self._send_json(settings_public_view())
         m = re.match(r'^/api/db/tasks/([^/]+)$', path)
         if m:
             return self._get_task(urllib.parse.unquote(m.group(1)))
@@ -536,26 +707,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
             f.write(content)
         self._send_json({'path': rel, 'bytes': len(content)}, 201)
 
+    def _save_settings(self):
+        """保存设置：校验 → 部分合并 → 原子写 → 返回对外视图（只含掩码）"""
+        patch = self._json_body() or {}
+        errors = validate_settings_patch(patch)
+        if errors:
+            return self._send_json({'error': '设置不合法', 'errors': errors}, 400)
+        cur = load_settings()
+        nxt, changed = merge_settings(cur, patch)
+        save_settings(nxt)
+        view = settings_public_view()
+        view['changed'] = changed
+        return self._send_json(view)
+
     # ---- LLM 代理（SSE 流式转发）----
     def _llm_chat(self):
-        if not OPENAI_API_KEY:
-            return self._send_json({'error': '未配置 OPENAI_API_KEY，判分不可用'}, 400)
+        eff = effective_llm()
+        if not eff['apiKey']:
+            return self._send_json({'error': '未配置 API Key（可在「设置」页填写），判分不可用'}, 400)
         body = self._json_body() or {}
         payload = {
-            'model': body.get('model') or OPENAI_MODEL,
+            'model': body.get('model') or eff['model'],
             'messages': body.get('messages') or [],
             'stream': True,
         }
         if body.get('response_format'):
             payload['response_format'] = body['response_format']
-        parsed = urllib.parse.urlparse(OPENAI_BASE)
+        parsed = urllib.parse.urlparse(eff['base'])
         conn_cls = HTTPSConnection if parsed.scheme == 'https' else HTTPConnection
         conn = conn_cls(parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80), timeout=180)
         upstream_path = (parsed.path or '') + '/chat/completions'
         try:
             conn.request('POST', upstream_path, body=json.dumps(payload).encode('utf-8'), headers={
                 'Content-Type': 'application/json',
-                'Authorization': 'Bearer ' + OPENAI_API_KEY,
+                'Authorization': 'Bearer ' + eff['apiKey'],
                 'Accept': 'text/event-stream',
             })
             resp = conn.getresponse()
@@ -593,9 +778,11 @@ def main():
     init_storage()
     if GRADER_PASSWORD == 'local-grading':
         print('[警告] 正在使用默认口令 local-grading，生产环境请设置环境变量 GRADER_PASSWORD')
-    if not OPENAI_API_KEY:
-        print('[提示] 未配置 OPENAI_API_KEY：上传/任务可用，AI 判分不可用（/api/llm/models 为空）')
-    print('[提示] LLM 端点: %s  模型: %s' % (OPENAI_BASE, OPENAI_MODEL))
+    eff = effective_llm()
+    if not eff['apiKey']:
+        print('[提示] 未配置 API Key：上传/任务可用，AI 判分不可用（可在网页「设置」页填写）')
+    print('[提示] LLM 端点: %s  模型: %s  （设置文件: %s）' % (
+        eff['base'], eff['model'], SETTINGS_PATH if os.path.exists(SETTINGS_PATH) else '未创建'))
     http.server.ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 
 

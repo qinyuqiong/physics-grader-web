@@ -201,5 +201,42 @@ window.CloudAdapters = function (publicConfig) {
     },
   }
 
-  return { auth, db, storage, llm, _cloud: cloud }
+  /* ---------------- Config（设置） ----------------
+   * 云模式的凭据由平台管理（publishableKey 是公开的，不是秘密），不可在此修改；
+   * 判分参数是本机偏好，存在 localStorage，换浏览器不跟随。 */
+  const SETTINGS_KEY = 'grader.localSettings'
+  const DEFAULT_GRADING = { concurrency: 3, maxRetries: 3, baseDelayMs: 1000 }
+  function loadLocalSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY)
+      const j = raw ? JSON.parse(raw) : {}
+      return j && typeof j === 'object' ? j : {}
+    } catch (e) { return {} }
+  }
+  const config = {
+    mode: 'cloud',
+    async get() {
+      const local = loadLocalSettings()
+      return {
+        llm: { base: '', model: '', apiKeySet: false, apiKeyMasked: '（由平台管理）' },
+        grading: Object.assign({}, DEFAULT_GRADING, local.grading || {}),
+        sources: { llm: { base: 'platform', model: 'platform', apiKey: 'platform' } },
+        editable: false,
+        cloud: true,
+      }
+    },
+    async save(patch) {
+      const p = patch || {}
+      const llm = p.llm || {}
+      if (llm.base || llm.model || llm.apiKey || llm.clearApiKey) {
+        throw new Error('云模式的模型凭据由平台管理，此处只能调整判分参数')
+      }
+      const local = loadLocalSettings()
+      local.grading = Object.assign({}, DEFAULT_GRADING, local.grading || {}, p.grading || {})
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(local)) } catch (e) { /* 隐私模式忽略 */ }
+      return config.get()
+    },
+  }
+
+  return { auth, db, storage, llm, config, _cloud: cloud }
 }

@@ -1,0 +1,197 @@
+/**
+ * views/settings.js — 设置页（P4-1）
+ *
+ * 职责：展示与修改「LLM 凭据 + 判分参数」。
+ *   - 自部署：凭据保存到服务端 data/settings.json（服务端持久化，跨浏览器共享，保存后即时生效）
+ *   - 云模式：凭据由平台管理，本页只可调整判分参数（存本机 localStorage）
+ *
+ * 安全：前端永远拿不到明文 Key（服务端只回掩码）；「留空＝不修改」，勾选复选框才清除。
+ * 依赖由 app.js 通过 init(host) 注入：
+ *   host = { $, $$, escapeHtml, toast, showView, configAdapter(), applyGrading(grading), mode() }
+ */
+(function (root, factory) {
+  const api = factory()
+  if (typeof module !== 'undefined' && module.exports) module.exports = api
+  else root.SettingsView = api
+})(typeof self !== 'undefined' ? self : globalThis, function () {
+  'use strict'
+
+  let host = null
+  let current = null // 最近一次读取到的设置视图
+
+  function init(h) { host = h; return API }
+  function need() {
+    if (!host) throw new Error('SettingsView 未初始化：请先调用 init(host)')
+    return host
+  }
+  function mod() {
+    if (typeof globalThis !== 'undefined' && globalThis.GraderSettings) return globalThis.GraderSettings
+    throw new Error('缺少依赖模块: GraderSettings')
+  }
+
+  var SOURCE_TEXT = { settings: '设置文件', env: '环境变量', default: '默认值', platform: '平台管理' }
+  var FIELD_LABEL = {
+    'llm.base': 'LLM 端点', 'llm.model': '模型 ID', 'llm.apiKey': 'API Key',
+    'grading.concurrency': '判分并发', 'grading.maxRetries': '重试次数', 'grading.baseDelayMs': '退避基数',
+  }
+
+  function sourceTag(kind) {
+    var cls = kind === 'settings' ? 'graded' : (kind === 'default' ? 'pending' : 'uploaded')
+    return '<span class="st ' + cls + '">' + (SOURCE_TEXT[kind] || kind) + '</span>'
+  }
+
+  function render(view) {
+    const h = need()
+    const R = mod()
+    current = view
+    const llm = view.llm || {}
+    const gr = view.grading || {}
+    const src = (view.sources && view.sources.llm) || {}
+    const cloud = !!view.cloud
+    const editableLlm = view.editable !== false && !cloud
+
+    let html = '<div class="card"><h4>大模型接入</h4>'
+    if (cloud) {
+      html += '<p class="muted" style="margin-top:6px">云模式的模型与凭据由平台统一管理，此处仅可调整判分参数。</p>'
+    } else {
+      html += '<p class="muted" style="margin-top:6px">凭据保存在本机服务端（<code>data/settings.json</code>，权限 0600），' +
+        '网页与接口只回显掩码；保存后立即生效，无需重启服务。</p>'
+    }
+    html += '<label>LLM 端点（OpenAI 兼容）</label>' +
+      '<input type="text" id="setBase" value="' + h.escapeHtml(llm.base || '') + '" placeholder="https://api.openai.com/v1"' +
+      (editableLlm ? '' : ' disabled') + '>' +
+      '<p class="muted" style="margin-top:4px">当前来源：' + sourceTag(src.base || 'default') + '</p>' +
+
+      '<label>API Key</label>' +
+      '<input type="password" id="setKey" placeholder="' + (llm.apiKeySet ? h.escapeHtml(llm.apiKeyMasked) : '粘贴你的 API Key') + '"' +
+      (editableLlm ? '' : ' disabled') + ' autocomplete="off">' +
+      '<p class="muted" style="margin-top:4px">当前状态：' +
+      (llm.apiKeySet ? '已配置 <span class="mono">' + h.escapeHtml(llm.apiKeyMasked) + '</span>（留空表示不修改）' : '未配置') +
+      '　来源：' + sourceTag(src.apiKey || 'default') + '</p>' +
+      (editableLlm && llm.apiKeySet
+        ? '<label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:400">' +
+          '<input type="checkbox" id="setClearKey" style="width:auto;min-height:auto">清除已保存的 API Key</label>'
+        : '') +
+
+      '<label>模型 ID</label>' +
+      '<input type="text" id="setModel" value="' + h.escapeHtml(llm.model || '') + '" placeholder="gpt-4o"' +
+      (editableLlm ? '' : ' disabled') + '>' +
+      '<p class="muted" style="margin-top:4px">当前来源：' + sourceTag(src.model || 'default') + '</p>' +
+      '</div>'
+
+    html += '<div class="card"><h4>判分参数</h4>' +
+      '<label>判分并发（1–8）</label>' +
+      '<input type="number" id="setConcurrency" min="1" max="8" step="1" value="' + (gr.concurrency || 3) + '" style="max-width:140px">' +
+      '<label style="margin-top:14px">失败重试次数（0–5）</label>' +
+      '<input type="number" id="setRetries" min="0" max="5" step="1" value="' + (gr.maxRetries != null ? gr.maxRetries : 3) + '" style="max-width:140px">' +
+      '<label style="margin-top:14px">重试退避基数（毫秒，100–10000）</label>' +
+      '<input type="number" id="setDelay" min="100" max="10000" step="100" value="' + (gr.baseDelayMs || 1000) + '" style="max-width:160px">' +
+      '<p class="muted" style="margin-top:8px">并发越高判分越快，但上游限流概率上升；重试与退避用于应对网络抖动。</p>' +
+      '</div>'
+
+    html += '<div class="card"><div class="row">' +
+      '<button class="btn btn-primary" id="btnSaveSettings" type="button">保存设置</button>' +
+      '<button class="btn" id="btnResetSettings" type="button">放弃修改</button>' +
+      '<span class="grow"></span>' +
+      '<span class="muted" id="setHint">' + (R.LIMITS ? '' : '') + '保存后对新建任务立即生效</span>' +
+      '</div><div id="setErrors" class="grade-err" style="margin-top:8px"></div></div>'
+
+    h.$('#settingsBody').innerHTML = html
+    bindForm()
+  }
+
+  function readForm() {
+    const h = need()
+    const val = function (id) {
+      const el = h.$('#' + id)
+      return el ? el.value.trim() : ''
+    }
+    const clearEl = h.$('#setClearKey')
+    const patch = {
+      llm: {
+        base: val('setBase'),
+        model: val('setModel'),
+        apiKey: val('setKey'),
+        clearApiKey: !!(clearEl && clearEl.checked),
+      },
+      grading: {
+        concurrency: Number(val('setConcurrency')) || 3,
+        maxRetries: val('setRetries') === '' ? 3 : Number(val('setRetries')),
+        baseDelayMs: Number(val('setDelay')) || 1000,
+      },
+    }
+    if (patch.llm.clearApiKey) patch.llm.apiKey = ''
+    return patch
+  }
+
+  function showErrors(errors) {
+    const h = need()
+    const box = h.$('#setErrors')
+    if (!box) return
+    box.innerHTML = (errors || []).map(function (e) {
+      return (FIELD_LABEL[e.field] || e.field) + '：' + h.escapeHtml(e.msg)
+    }).join('<br>')
+  }
+
+  function save() {
+    const h = need()
+    const R = mod()
+    showErrors([])
+    const patch = readForm()
+    const check = R.validateSettings(patch)
+    if (!check.ok) {
+      showErrors(check.errors)
+      h.toast('设置未保存：请检查标红的字段')
+      return
+    }
+    h.$('#btnSaveSettings').disabled = true
+    h.configAdapter().save(patch).then(function (view) {
+      h.applyGrading(view.grading || {})
+      render(view)
+      const changed = view.changed || []
+      h.toast(changed.length ? '设置已保存：' + changed.length + ' 项已更新' : '设置已保存（无改动）')
+    }).catch(function (e) {
+      if (e && e.errors && e.errors.length) {
+        showErrors(e.errors)
+        h.toast('设置未保存：请检查标红的字段')
+      } else {
+        h.toast('保存失败：' + (e && e.message ? e.message : e))
+      }
+    }).then(function () {
+      const b = h.$('#btnSaveSettings')
+      if (b) b.disabled = false
+    })
+  }
+
+  function bindForm() {
+    const h = need()
+    const saveBtn = h.$('#btnSaveSettings')
+    if (saveBtn) saveBtn.onclick = save
+    const resetBtn = h.$('#btnResetSettings')
+    if (resetBtn) resetBtn.onclick = function () { open() }
+  }
+
+  function open() {
+    const h = need()
+    h.$('#settingsBody').innerHTML = '<span class="sk w40"></span><span class="sk w80"></span><span class="sk w60"></span>'
+    h.showView('settings')
+    return h.configAdapter().get().then(function (view) {
+      render(view)
+    }).catch(function (e) {
+      h.$('#settingsBody').innerHTML = '<div class="empty" style="border-color:#f2c9c3">' +
+        '<b style="color:#a92a1f">读取设置失败</b>' + h.escapeHtml(e && e.message ? e.message : e) + '</div>'
+    })
+  }
+
+  /** 绑定顶栏入口（app.js bindWizard 中调用一次） */
+  function bind() {
+    const h = need()
+    const btn = h.$('#btnSettings')
+    if (btn) btn.onclick = function () { open() }
+    const back = h.$('#btnSettingsBack')
+    if (back) back.onclick = function () { h.loadTasks() }
+  }
+
+  const API = { init, bind, open, render, save }
+  return API
+})
