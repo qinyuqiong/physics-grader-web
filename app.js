@@ -534,6 +534,7 @@
       setTaskStatusUi(task.status)
       renderGateResult(task)
       renderAbsent(task, students)
+      renderReview(task, students)
       renderTaskProgress(task)
       if (task.status === 'grading') startDetailPoll(taskId) // 刷新/重入后跟踪进度
       var canRun = task.status !== 'graded'
@@ -584,6 +585,8 @@
   function loadRosterIntoForm(key) {
     if (!key) { $('#rosterNames').value = ''; updateRosterCount(); return Promise.resolve() }
     return state.adapters.db.getRoster(key).then(function (names) {
+      // 用户正在编辑姓名时不要覆盖（切班级的异步载入可能晚于输入）
+      if (document.activeElement === $('#rosterNames')) return
       $('#rosterNames').value = (names || []).join('\n')
       updateRosterCount()
     }).catch(function (e) { toast('读取名册失败：' + (e && e.message ? e.message : e)) })
@@ -711,6 +714,163 @@
     box.classList.remove('hidden')
     var link = $('#btnRosterLink')
     if (link) link.onclick = function () { openRoster(task.class_key || task.class_name || '') }
+  }
+
+  /* ---------------- 人工复核（M5 / P1-5） ---------------- */
+  function reviewBadgesHtml(student) {
+    return window.GraderReview.reviewReasons(student).map(function (r) {
+      return '<span class="st matching_failed" style="margin-right:4px">' + escapeHtml(r.label) + '</span>'
+    }).join('')
+  }
+  function renderReview(task, students) {
+    var box = $('#reviewBox')
+    if (!box) return
+    var list = window.GraderReview.reviewList(students)
+    var canFinalize = task.status === 'review' || task.status === 'graded'
+    var html = '<div class="row"><h4 class="grow">人工复核' + (list.length ? '（' + list.length + ' 人）' : '') + '</h4>' +
+      (canFinalize ? '<button class="btn btn-sm btn-primary" id="btnFinalize" type="button">定稿并写入班级统计</button>' : '') +
+      '</div>'
+    if (!list.length) {
+      html += '<p class="muted" style="margin-top:6px">无需复核：全部学生均已出分且姓名置信度高。</p>'
+    } else {
+      html += list.map(function (s) {
+        return '<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed #e5e7eb">' +
+          '<span style="min-width:110px">' + s.idx + '. ' + escapeHtml(s.name || '（待识别）') + '</span>' +
+          '<span class="grow">' + reviewBadgesHtml(s) + '</span>' +
+          '<span class="muted">得分 ' + (s.score == null ? '-' : s.score) + ' / ' + (s.total_score == null ? '?' : s.total_score) + '</span>' +
+          '<button class="btn btn-sm" data-review="' + s.idx + '" type="button">改分 / 确认姓名</button></div>'
+      }).join('')
+    }
+    box.innerHTML = html
+    box.classList.remove('hidden')
+    $$('#reviewBox [data-review]').forEach(function (b) {
+      b.onclick = function () {
+        var idx = +b.getAttribute('data-review')
+        var st = (state.currentTask ? state.currentTask.students : []).filter(function (x) { return x.idx === idx })[0]
+        if (!st) return
+        openReviewModal(st).then(function (payload) {
+          if (!payload) return
+          state.adapters.db.updateStudent(task.task_id, idx, reviewPatch(st, payload)).then(function () {
+            toast('已保存复核结果')
+            openTask(task.task_id)
+          }).catch(function (e) { toast('保存失败：' + (e && e.message ? e.message : e)) })
+        })
+      }
+    })
+    var fin = $('#btnFinalize')
+    if (fin) fin.onclick = finalizeTask
+  }
+  /** 复核结果 → students 更新 patch（人工确认后清除待确认标记） */
+  function reviewPatch(student, payload) {
+    var patch = { name_confidence: 'high' }
+    var name = payload.name == null ? '' : String(payload.name).trim()
+    if (name) patch.name = name
+    if (payload.result) {
+      patch.score = payload.result.score
+      patch.total_score = payload.result.totalScore == null ? student.total_score : payload.result.totalScore
+      patch.grading_result = payload.result
+      patch.grading_status = 'graded'
+      patch.summary = payload.result.summary || ''
+      patch.graded_at = new Date().toISOString()
+      patch.error_summary = null
+    } else if (payload.score != null) {
+      patch.score = payload.score
+      if (payload.totalScore != null) patch.total_score = payload.totalScore
+      patch.grading_status = 'graded'
+      patch.graded_at = new Date().toISOString()
+      patch.error_summary = null
+    }
+    return patch
+  }
+  /** 改分弹窗：逐题对错/得分编辑（无逐题明细时改为手工录总分） */
+  function openReviewModal(student) {
+    return new Promise(function (resolve) {
+      var result = student.grading_result || {}
+      var qs = Array.isArray(result.questions) ? result.questions : []
+      var m = $('#modal')
+      $('#modalTitle').textContent = '改分 · ' + (student.name || ('第 ' + student.idx + ' 位'))
+      var body = '<label>姓名</label>' +
+        '<input type="text" id="rvName" value="' + escapeHtml(student.name || '') + '" placeholder="（待识别）" style="max-width:220px">'
+      if (qs.length) {
+        body += '<table class="tb" style="margin-top:10px"><thead><tr><th>题</th><th>学生答案</th><th>标准答案</th>' +
+          '<th style="width:46px">对</th><th style="width:90px">得分</th></tr></thead><tbody>' +
+          qs.map(function (q, i) {
+            return '<tr><td>' + escapeHtml(String(q.q)) + '</td>' +
+              '<td>' + escapeHtml(q.studentAnswer || '') + '</td>' +
+              '<td>' + escapeHtml(q.standardAnswer || '') + '</td>' +
+              '<td style="text-align:center"><input type="checkbox" data-rv-correct="' + i + '"' + (q.correct ? ' checked' : '') + '></td>' +
+              '<td><input type="number" step="0.5" min="0" style="width:72px" data-rv-score="' + i + '" value="' + (Number(q.score) || 0) + '"></td></tr>'
+          }).join('') + '</tbody></table>' +
+          '<p style="margin-top:8px">总分：<b id="rvTotal">' + (Number(result.score) || 0) + '</b> / ' +
+          (student.total_score == null ? '?' : student.total_score) + '</p>'
+      } else {
+        body += '<p class="muted" style="margin-top:10px">无逐题明细（判分失败或未返回题目），可手工录入总分。</p>' +
+          '<div class="row" style="margin-top:6px"><span>得分</span>' +
+          '<input type="number" step="0.5" min="0" id="rvScore" value="' + (student.score == null ? 0 : student.score) + '" style="width:90px">' +
+          '<span>满分</span>' +
+          '<input type="number" step="0.5" min="0" id="rvTotalScore" value="' + (student.total_score == null ? 10 : student.total_score) + '" style="width:90px"></div>'
+      }
+      $('#modalBody').innerHTML = body
+      m.classList.remove('hidden')
+      if (qs.length) {
+        var recompute = function () {
+          var sum = 0
+          $$('#modalBody [data-rv-score]').forEach(function (x) { sum += Number(x.value) || 0 })
+          $('#rvTotal').textContent = sum
+        }
+        $$('#modalBody [data-rv-score]').forEach(function (x) { x.oninput = recompute })
+        $$('#modalBody [data-rv-correct]').forEach(function (c) {
+          c.onchange = function () {
+            var i = c.getAttribute('data-rv-correct')
+            var inp = $('#modalBody [data-rv-score="' + i + '"]')
+            if (c.checked && inp && Number(inp.value) === 0) { inp.value = '1'; recompute() }
+          }
+        })
+      }
+      function done(v) {
+        m.classList.add('hidden')
+        m.onclick = null
+        $('#modalOk').onclick = null
+        $('#modalCancel').onclick = null
+        resolve(v)
+      }
+      $('#modalOk').onclick = function () {
+        var name = $('#rvName') ? $('#rvName').value : ''
+        if (qs.length) {
+          var edits = []
+          $$('#modalBody [data-rv-score]').forEach(function (inp) {
+            var i = +inp.getAttribute('data-rv-score')
+            var cb = $('#modalBody [data-rv-correct="' + i + '"]')
+            edits[i] = { score: Number(inp.value) || 0, correct: cb ? cb.checked : undefined }
+          })
+          done({ name: name, result: window.GraderReview.applyQuestionScores(result, edits) })
+        } else {
+          done({
+            name: name,
+            score: Number($('#rvScore').value) || 0,
+            totalScore: Number($('#rvTotalScore').value) || 0,
+          })
+        }
+      }
+      $('#modalCancel').onclick = function () { done(null) }
+      m.onclick = function (e) { if (e.target === m) done(null) }
+    })
+  }
+  /** 定稿：写 class_summary（含缺交）+ status=graded */
+  function finalizeTask() {
+    var cur = state.currentTask
+    if (!cur) return
+    var task = cur.task
+    var absent = (task.progress && task.progress.absent && task.progress.absent.names) || []
+    var summary = window.GraderReview.classSummary(cur.students, absent, new Date().toISOString())
+    state.adapters.db.updateTask(task.task_id, {
+      status: 'graded', class_summary: summary, graded_at: new Date().toISOString(),
+    }).then(function () {
+      toast('已定稿：正确率 ' + (summary.overallAccuracy * 100).toFixed(1) + '%（' + summary.gradedCount + ' 人已判' +
+        (summary.absentCount ? ' + 缺交 ' + summary.absentCount + ' 人' : '') +
+        (summary.ungradedCount ? '，另有 ' + summary.ungradedCount + ' 人未判未计入' : '') + '）')
+      openTask(task.task_id)
+    }).catch(function (e) { toast('定稿失败：' + (e && e.message ? e.message : e)) })
   }
 
   /* ---------------- 确认弹窗 ---------------- */
