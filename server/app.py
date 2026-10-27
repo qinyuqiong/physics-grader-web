@@ -60,6 +60,25 @@ CONTENT_TYPES = {
 SAFE_PATH_RE = re.compile(r'^[\w./-]+$')
 IMAGE_EXT_RE = re.compile(r'\.(png|jpe?g)$', re.IGNORECASE)
 
+# 静态资源放行规则：按扩展名放行 + 敏感目录/文件显式拒绝。
+# 历史教训：早期用「目录白名单」（config/adapters/grader/ui），每新增一个前端目录
+# （ui/、views/…）就 404 一次，冒烟测试「每个脚本可伺服」已连抓 6 次。改为扩展名白名单后，
+# 新增前端目录无需登记；同时数据目录、服务端代码、测试与文档一律不对外。
+STATIC_EXT = frozenset({'.html', '.htm', '.js', '.css', '.ico', '.png', '.svg', '.webmanifest'})
+STATIC_DENY_TOP = frozenset({'data', 'server', 'tests', 'scripts', 'docs',
+                             'node_modules', '.git', '.workbuddy'})
+STATIC_DENY_NAMES = frozenset({'app.db', 'app.db-wal', 'app.db-shm'})
+
+
+def static_serve_ok(rel):
+    """静态资源是否允许伺服（rel 为相对应用根的 POSIX 路径）"""
+    parts = rel.split('/')
+    if parts[0] in STATIC_DENY_TOP:
+        return False
+    if parts[-1].lower() in STATIC_DENY_NAMES:
+        return False
+    return os.path.splitext(rel)[1].lower() in STATIC_EXT
+
 
 # ---------------- 存储 ----------------
 def init_storage():
@@ -324,9 +343,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         fp = os.path.normpath(os.path.join(APP_ROOT, rel))
         if not fp.startswith(APP_ROOT) or not os.path.isfile(fp):
             return self._send_json({'error': 'Not Found'}, 404)
-        # 仅放行应用自身资源目录（config/adapters/grader/ui/根级单文件）
-        top = rel.split('/')[0]
-        if top not in ('config', 'adapters', 'grader', 'ui') and '/' in rel:
+        # 只放行前端可加载的静态扩展名；数据目录/服务端代码/测试/文档一律拒绝
+        if not static_serve_ok(rel):
             return self._send_json({'error': 'Not Found'}, 404)
         self._send_file(fp)
 

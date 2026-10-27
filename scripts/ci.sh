@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# scripts/ci.sh — 提交前门禁（零依赖，Git Bash / Linux / macOS 通用）
+#
+#   ./scripts/ci.sh          # 语法检查 + 纯逻辑单测 + 服务端冒烟（约 10s）
+#   ./scripts/ci.sh --e2e    # 追加真实浏览器全链路（需 playwright + chromium，约 60s）
+#
+# 环境变量：
+#   PYTHON=python3   指定解释器（Windows 默认 python）
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+PY=${PYTHON:-python}
+NODE=${NODE:-node}
+WITH_E2E=0
+[ "${1:-}" = "--e2e" ] && WITH_E2E=1
+
+step() { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
+
+step "语法检查（前端 + 服务端）"
+for f in app.js config.js adapters/*.js grader/*.js ui/*.js views/*.js tests/*.js tests/e2e/*.js; do
+  "$NODE" --check "$f"
+done
+"$PY" - <<'PY'
+import ast, io, glob
+for f in ['server/app.py'] + glob.glob('tests/*.py'):
+    ast.parse(io.open(f, encoding='utf-8').read())
+print('python 语法 OK')
+PY
+
+step "纯逻辑单测（grader/* + 脚本图）"
+"$NODE" tests/run_all.js
+
+step "服务端冒烟（真实 HTTP + SQLite）"
+"$PY" tests/smoke_server.py
+
+if [ "$WITH_E2E" = "1" ]; then
+  step "真实浏览器全链路（Playwright）"
+  ./scripts/e2e.sh
+fi
+
+step "门禁通过"
