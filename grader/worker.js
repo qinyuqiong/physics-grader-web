@@ -3,7 +3,7 @@
  *
  * - createPool(concurrency)：通用并发池，失败隔离、指数退避、quota_rate_limited 按 retryAfterMs。
  * - gradeTask(task, deps)：逐学生判分编排；跳过已 graded（断点续判）；校验失败重判；
- *   每生完成经 onStudentDone 落库（由调用方负责持久化）。
+ *   每生完成即经 onStudentDone 落库（在并发池内完成即写，刷新中断后重入才能跳过——顺序不保证）。
  *
  * deps = { gradeStudent, validate, sleep, onProgress, onStudentDone, concurrency, maxRetries, baseDelayMs }
  */
@@ -99,6 +99,14 @@
         e.validation = true
         throw e
       }
+      // 每生完成即落库（断点续判依赖此语义）：落库失败不否定判分结果，只记日志
+      if (deps.onStudentDone) {
+        try {
+          await deps.onStudentDone(s, result)
+        } catch (e) {
+          console.error('[worker] 学生落库失败', s && s.idx, e)
+        }
+      }
       return { student: s, result }
     }, {
       maxRetries: deps.maxRetries == null ? 3 : deps.maxRetries,
@@ -113,10 +121,7 @@
     })
 
     for (const r of out.results) {
-      if (r.ok) {
-        doneIdx.push(r.value.student.idx)
-        if (deps.onStudentDone) deps.onStudentDone(r.value.student, r.value.result)
-      }
+      if (r.ok) doneIdx.push(r.value.student.idx)
     }
     return { total: students.length, skipped, done: out.done, failed: out.failed, results: out.results, doneIdx }
   }
