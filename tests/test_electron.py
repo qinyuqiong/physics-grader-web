@@ -314,5 +314,56 @@ class ProcessTest(unittest.TestCase):
                         '后端启动失败没有可见反馈')
 
 
+class DesktopTest(unittest.TestCase):
+    """E3：托盘 / 通知 / 菜单（桌面软件观感的三件事）"""
+
+    def test_icon_assets_exist(self):
+        """托盘与 exe 图标都来自 scripts/make_icon.py，必须同源且存在"""
+        png = os.path.join(ELECTRON, 'assets', 'icon.png')
+        ico = os.path.join(ELECTRON, 'build', 'icon.ico')
+        self.assertTrue(os.path.isfile(png), '缺少 electron/assets/icon.png（托盘用）')
+        self.assertTrue(os.path.isfile(ico), '缺少 electron/build/icon.ico（exe 用）')
+        with open(png, 'rb') as f:
+            self.assertEqual(f.read(8), b'\x89PNG\r\n\x1a\n', '图标不是合法 PNG')
+        with open(ico, 'rb') as f:
+            self.assertEqual(f.read(4), b'\x00\x00\x01\x00', '图标不是合法 ICO')
+
+    def test_tray_module(self):
+        src = read(os.path.join(ELECTRON, 'tray.js'))
+        self.assertIn('function createTray', src)
+        self.assertIn('Tray', src)
+        self.assertIn('setContextMenu', src)
+        self.assertIn("__dirname", src)
+
+    def test_menu_has_practical_entries(self):
+        """菜单要给教师实用入口：打开数据目录（备份用）、关于（版本可查）"""
+        src = read(os.path.join(ELECTRON, 'menu.js'))
+        self.assertIn('function buildMenu', src)
+        self.assertIn('打开数据目录', src)
+        self.assertIn('关于', src)
+        self.assertIn('shell.openPath', src)
+
+    def test_preload_exposes_only_notify(self):
+        """preload 的暴露面必须最小：只给 notify。
+        暴露 ipcRenderer 本体等于把任意 IPC 通道交给页面；沙箱隔离就白做了。
+        """
+        src = read(os.path.join(ELECTRON, 'preload.js'))
+        self.assertEqual(src.count('exposeInMainWorld'), 1,
+                         '只允许一次 exposeInMainWorld')
+        self.assertIn('contextBridge', src)
+        self.assertNotIn('exposeInMainWorld(\'ipcRenderer', src)
+        # window.desktop 上只应有 notify 一个函数
+        self.assertIn('notify', src)
+        self.assertNotIn('readFile', src)
+        self.assertNotIn('exec', src)
+
+    def test_main_wires_desktop_features(self):
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertIn('createTray', src)
+        self.assertIn('buildMenu', src)
+        self.assertIn('preload', src)
+        self.assertIn('grader:notify', src)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

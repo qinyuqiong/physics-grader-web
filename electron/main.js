@@ -26,15 +26,22 @@ if (process.env.ELECTRON_RUN_AS_NODE) {
 }
 
 const path = require('path')
-const { app, BrowserWindow, dialog } = require('electron')
+const { app, BrowserWindow, dialog, Menu, ipcMain, Notification } = require('electron')
 const B = require('./backend')
+const trayMod = require('./tray')
+const menuMod = require('./menu')
 
 /** 纸面色，与 styles/app.css 的 --paper 一致，减少窗口出现的白闪 */
 const BACKGROUND = '#eef0ec'
 
 let mainWindow = null
 let backend = null
+let tray = null
+let dataDir = ''
 let quitting = false
+
+/** 通知节流：判分完成可能连续触发多条，同标题 4 秒内只弹一次 */
+const notifySeen = Object.create(null)
 
 /* ---------------- 窗口 ---------------- */
 
@@ -47,11 +54,12 @@ function createWindow(url) {
     title: '物理作业批改',
     backgroundColor: BACKGROUND,
     show: false,
-    autoHideMenuBar: true,
+    autoHideMenuBar: false,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
     },
   })
 
@@ -76,12 +84,15 @@ function createWindow(url) {
  * - 否则：自己起 Python 后端，等它就绪后返回其地址
  */
 async function resolveTargetUrl() {
-  if (process.env.GRADER_URL) return process.env.GRADER_URL
+  if (process.env.GRADER_URL) {
+    dataDir = B.resolveDataDir()
+    return process.env.GRADER_URL
+  }
 
   const appPath = app.getAppPath()
   const repoRoot = path.dirname(appPath)
   const paths = B.resolvePaths(repoRoot, process.resourcesPath)
-  const dataDir = B.resolveDataDir()
+  dataDir = B.resolveDataDir()
 
   backend = await B.startBackend({
     pythonExe: paths.runtimePython,
@@ -111,6 +122,41 @@ function stopBackend() {
   backend = null
 }
 
+/* ---------------- 桌面能力（E3） ---------------- */
+
+function setupDesktop() {
+  Menu.setApplicationMenu(menuMod.buildMenu({
+    dataDir: dataDir,
+    resourcesPath: process.resourcesPath,
+  }))
+
+  tray = trayMod.createTray({
+    onOpen: function () {
+      if (!mainWindow) return
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    },
+    onOpenDataDir: function () {
+      require('electron').shell.openPath(dataDir)
+    },
+    onQuit: function () {
+      app.quit()
+    },
+  })
+
+  ipcMain.on('grader:notify', function (event, payload) {
+    const title = (payload && payload.title) || '物理作业批改'
+    const body = (payload && payload.body) || ''
+    const now = Date.now()
+    const last = notifySeen[title] || 0
+    if (now - last < 4000) return
+    notifySeen[title] = now
+    if (!Notification.isSupported()) return
+    new Notification({ title: title, body: body, silent: false }).show()
+  })
+}
+
 /* ---------------- 启动 ---------------- */
 
 async function boot() {
@@ -131,6 +177,7 @@ async function boot() {
     return
   }
 
+  setupDesktop()
   mainWindow = createWindow(url)
 }
 
