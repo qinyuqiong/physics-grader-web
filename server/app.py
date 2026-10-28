@@ -28,6 +28,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import urllib.parse
 import uuid
 from datetime import datetime
@@ -47,6 +48,8 @@ OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini')
 
 SESSION_COOKIE = 'grader_session'
+# 启动器注入：父进程消失时服务自杀，避免强杀启动器后留下孤儿进程（打包场景必需）
+PARENT_PID = int(os.environ.get('GRADER_PARENT_PID', '0') or 0)
 _sessions = set()            # 内存会话集合（单进程够用；重启需重新登录）
 _sessions_lock = threading.Lock()
 
@@ -244,6 +247,60 @@ def settings_public_view():
         'sources': {'llm': eff['source']},  # 与 grader/settings.js 的 describeSources 同构
         'editable': True,
     }
+
+
+# ---------------- 父进程监护（打包启动器场景） ----------------
+def parent_alive(pid):
+    """跨平台判断进程是否存活：不要用 os.kill(pid, 0)（Windows 上会真的杀进程）"""
+    if pid <= 0:
+        return True
+    if os.name == 'nt':
+        import ctypes
+        SYNCHRONIZE = 0x00100000
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+        if not handle:
+            return False
+        try:
+            WAIT_OBJECT_0 = 0
+            return kernel32.WaitForSingleObject(handle, 0) != WAIT_OBJECT_0
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def clear_runtime_if_mine(path, pid):
+    """仅当 runtime.json 记录的是自己时才删除——避免误删新实例写的运行态"""
+    try:
+        with open(path, encoding='utf-8') as f:
+            info = json.load(f)
+        if int(info.get('pid', -1)) != int(pid):
+            return
+    except (FileNotFoundError, ValueError, OSError):
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def start_parent_watchdog(httpd, pid, interval=1.5):
+    """后台线程盯着父进程；父进程没了就关服务（不留孤儿端口，也不留陈旧运行态）"""
+    runtime_path = os.path.join(DATA_DIR, 'runtime.json')
+
+    def loop():
+        while True:
+            time.sleep(interval)
+            if not parent_alive(pid):
+                print('[提示] 启动器已退出，服务自动关闭')
+                clear_runtime_if_mine(runtime_path, os.getpid())
+                httpd.shutdown()
+                return
+    threading.Thread(target=loop, daemon=True, name='parent-watchdog').start()
 
 
 # ---------------- 存储 ----------------
@@ -783,7 +840,10 @@ def main():
         print('[提示] 未配置 API Key：上传/任务可用，AI 判分不可用（可在网页「设置」页填写）')
     print('[提示] LLM 端点: %s  模型: %s  （设置文件: %s）' % (
         eff['base'], eff['model'], SETTINGS_PATH if os.path.exists(SETTINGS_PATH) else '未创建'))
-    http.server.ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    httpd = http.server.ThreadingHTTPServer((HOST, PORT), Handler)
+    if PARENT_PID:
+        start_parent_watchdog(httpd, PARENT_PID)
+    httpd.serve_forever()
 
 
 if __name__ == '__main__':

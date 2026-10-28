@@ -22,7 +22,7 @@ for f in app.js config.js adapters/*.js grader/*.js ui/*.js views/*.js tests/*.j
 done
 "$PY" - <<'PY'
 import ast, io, glob
-for f in ['server/app.py'] + glob.glob('tests/*.py'):
+for f in ['server/app.py'] + glob.glob('launcher/*.py') + glob.glob('tests/*.py'):
     ast.parse(io.open(f, encoding='utf-8').read())
 print('python 语法 OK')
 PY
@@ -32,6 +32,9 @@ step "纯逻辑单测（grader/* + 脚本图）"
 
 step "服务端冒烟（真实 HTTP + SQLite）"
 "$PY" tests/smoke_server.py
+
+step "启动器（端口/探活/运行态/端到端启停）"
+"$PY" tests/test_launcher.py
 
 if [ "$WITH_E2E" = "1" ]; then
   step "真实浏览器全链路（Playwright）"

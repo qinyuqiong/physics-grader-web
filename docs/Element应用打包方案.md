@@ -99,7 +99,7 @@
 | 验证断言 | ① 应用能在客户端列表中出现并打开；② python 样例能注入 `PORT` 并被托管（关闭应用后进程随之退出）；③ 记录结论并回写本文档第三节（若形态与预期不同，B 路线需调整） |
 | 风险 | 若客户端只支持静态托管（不支持 python 启动命令）→ B 路线退化为"客户端内开前端 + 本机服务由启动器负责"，仍可用，但要在文档里说清 |
 
-### M1 启动器（`launcher/launch.py`）
+### M1 启动器（`launcher/launch.py`）——✅ 已完成（2026-10-28）
 
 | 项 | 内容 |
 | --- | --- |
@@ -107,6 +107,22 @@
 | 改动文件 | `launcher/launch.py`、`launcher/launch.vbs`、`tests/test_launcher.py` |
 | 步骤 | ① 先写测试：`pick_port()`（占用端口会跳过）、`health_ok()`（轮询 `/api/session`）、`runtime.json` 读写、`build_command()`（注入 `PORT`/`HOST`/`GRADER_DATA_DIR`）；② 实现；③ `.vbs` 用 `pythonw` 拉起 `launch.py` |
 | 验证断言 | 8731 被占用时自动改用 8732 且日志写明；服务 3s 内健康；子进程被强杀时启动器在 2s 内退出；连续启动两次不产生孤儿进程（`psutil` 不可用→用 `os.kill(pid,0)` 探测） |
+
+**M1 执行记录（实测）**
+
+| 项 | 落地情况 |
+| --- | --- |
+| 交付文件 | `launcher/launch.py`（启动器）、`launcher/launch.vbs`（Windows 无黑窗入口）、`tests/test_launcher.py`（11 项）、`server/app.py` 父进程监护 |
+| 端口 | `pick_port` 从 8731 起扫 40 个；`is_port_free` 先 connect 探测再 bind（Windows 用 `SO_EXCLUSIVEADDRUSE`，**不开 SO_REUSEADDR**，否则会误判可占用） |
+| 探活 | 轮询 `/api/session`，就绪才开界面（避免白屏）；死端口 1s 内返回 False，不会把双击卡成"无响应" |
+| 运行态 | `runtime.json`（port/pid/url/started_at/data_dir）；**再次双击复用已在跑的实例**（health 通过则只开界面退出，不新起服务） |
+| 数据目录 | `resolve_data_dir()`：`GRADER_DATA_DIR` > `%APPDATA%\物理作业批改` / XDG / `~/Library/Application Support`；测试断言**不在安装目录内** |
+| 日志 | `data/logs/app.log`，超 2MB 轮转为 `.1`；启动失败时把日志末尾 15 行打到控制台 |
+| 无黑窗 | Windows `CREATE_NO_WINDOW` + `launch.vbs` 走 `pythonw`；`ensure_stdio()` 兜住 pythonw 下 `sys.stdout is None` |
+| 孤儿进程 | 启动器注入 `GRADER_PARENT_PID`，服务内 watchdog 每 1.5s 检查父进程（Windows 用 `OpenProcess`+`WaitForSingleObject`；**`os.kill(pid,0)` 在 Windows 会真的杀进程，绝对不能用**）；父死则关服务并清理运行态 |
+| 实测 | `pythonw launcher/launch.py` → 8731 `/api/session` 与首页 200；**强杀启动器 → 4s 内服务自退、端口释放**；门禁 112（单测）+ 71（冒烟）+ 11（启动器）+ 106（E2E）全绿 |
+
+**测试暴露的一个真问题**：Windows 上 `Popen.terminate()` 是硬杀，启动器的 `finally` 不执行 → `runtime.json` 残留。修法不是放松断言，而是把清理**下沉到服务端 watchdog**（"最后退出的那个清理"），并加 `clear_runtime_if_mine`（pid 不匹配就不删，避免误删新实例的运行态）。
 
 ### M2 首次运行与口令
 
