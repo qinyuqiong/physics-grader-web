@@ -30,7 +30,7 @@
 | `tests/` | `run_all.js`（node 纯逻辑单测）+ `smoke_server.py`（服务端到端冒烟）+ `e2e/`（Playwright 全链路，含 mock LLM 与夹具生成） |
 | `launcher/` | `launch.py`（双击启动器：选端口/探活/运行态/守护）、`launch.vbs`（Windows 无黑窗入口）——打包用，P5-1 |
 | `scripts/` | `ci.sh` / `ci.cmd`（提交前门禁）、`e2e.sh`（一键起 mock + 服务 + 浏览器测试）、`build_package.py`（产出可双击的分发目录 + 包清单 + zip） |
-| `docs/` | 工程文档：`项目架构分析与工作计划.md`、`部署与运维.md`、`技术决策记录.md`（ADR） |
+| `docs/` | 工程文档：`项目架构分析与工作计划.md`、`部署与运维.md`、`技术决策记录.md`（ADR）、`视觉规范.md`、`Element应用打包方案.md`、`Electron桌面化方案.md` |
 
 ## Git 约定
 
