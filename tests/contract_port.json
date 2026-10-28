@@ -1,0 +1,33 @@
+{
+  "_comment": "端口与健康判定的唯一规格来源。Python(launcher/launch.py) 与 JS(electron/backend.js) 各自跑同一份期望值；任一侧语义漂移即测试失败。",
+  "host": "127.0.0.1",
+  "healthPath": "/api/session",
+  "port": {
+    "listening_is_free": false,
+    "closed_is_free": true
+  },
+  "health": {
+    "status_200": true,
+    "status_404": false,
+    "status_500": false,
+    "no_server": false,
+    "no_response": false
+  },
+  "envKeys": [
+    "PORT",
+    "HOST",
+    "GRADER_DATA_DIR",
+    "PYTHONIOENCODING",
+    "PYTHONUNBUFFERED",
+    "GRADER_PARENT_PID"
+  ],
+  "fixedEnv": {
+    "HOST": "127.0.0.1",
+    "PYTHONIOENCODING": "utf-8",
+    "PYTHONUNBUFFERED": "1"
+  },
+  "noProxy": {
+    "_comment": "两端对本机回环的请求都不得经过代理：Python 需显式 ProxyHandler({})，Node 的 http.get 天然不读代理变量",
+    "python_must_use_explicit_no_proxy_opener": true
+  }
+}

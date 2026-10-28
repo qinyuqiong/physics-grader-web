@@ -17,7 +17,7 @@ WITH_E2E=0
 step() { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 
 step "语法检查（前端 + 服务端）"
-for f in app.js config.js adapters/*.js grader/*.js ui/*.js views/*.js tests/*.js tests/e2e/*.js; do
+for f in app.js config.js adapters/*.js grader/*.js ui/*.js views/*.js electron/*.js tests/*.js tests/e2e/*.js; do
   "$NODE" --check "$f"
 done
 "$PY" - <<'PY'
@@ -38,6 +38,12 @@ step "启动器（端口/探活/运行态/端到端启停）"
 
 step "打包产物（完整性/边界/清单校验/幂等）"
 "$PY" tests/test_package.py
+
+step "Electron 契约（端口/健康/数据目录，Python 与 JS 同规格）"
+"$NODE" tests/electron_contract.js
+
+step "Electron 静态契约（安全默认/进程生命周期/产物）"
+"$PY" tests/test_electron.py
 
 if [ "$WITH_E2E" = "1" ]; then
   step "真实浏览器全链路（Playwright）"
