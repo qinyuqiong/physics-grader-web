@@ -239,6 +239,8 @@ def main():
         check('读设置只给掩码不回明文 Key',
               'apiKey' not in json.dumps(j.get('llm', {})) or j['llm'].get('apiKeySet') is not None,
               json.dumps(j.get('llm', {}))[:120])
+        check('设置返回数据目录（备份落点）',
+              os.path.abspath(j.get('dataDir', '')) == os.path.abspath(tmp), j.get('dataDir'))
         check('设置含来源标记（settings/env）',
               j.get('sources', {}).get('llm', {}).get('base') in ('settings', 'env'),
               json.dumps(j.get('sources', {})))

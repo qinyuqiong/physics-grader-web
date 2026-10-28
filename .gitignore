@@ -33,3 +33,9 @@ desktop.ini
 
 # WorkBuddy 站点发布清单（含本机绝对路径，不入库）
 *.genie
+
+# 打包产物（build_package.py 生成，不入库）
+dist/
+
+# 打包用的运行时缓存（下载后可复用，不入库）
+.cache/
