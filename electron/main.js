@@ -1,0 +1,169 @@
+/**
+ * electron/main.js — Electron 主进程（P6-1 E1 + E2）
+ *
+ * 设计要点（详见 docs/Electron桌面化方案.md）：
+ *   1. Electron 只做壳：窗口载入本机后端地址，界面仍由 Python 伺服
+ *      → 前端一行不改，109 项 E2E 断言全部继续有效
+ *   2. 安全默认不可回退：nodeIntegration=false、contextIsolation=true、sandbox=true
+ *      前端是普通网页，不需要任何 Node 能力；放开一项等于把文件系统交给页面
+ *   3. 先 show:false 再 ready-to-show：消除启动白屏
+ *   4. Electron 是宿主：自己解析数据目录、自己起 Python 后端、退出时显式收尸
+ *      （服务端 GRADER_PARENT_PID watchdog 是第二道保险，不是第一道）
+ *   5. 单实例锁：双击两次只允许一个窗口，避免两个后端抢同一个 SQLite
+ */
+
+/**
+ * 纯 Node 模式护栏（必须在 require('electron') 之前）。
+ * WorkBuddy 等 Electron 宿主会设置 ELECTRON_RUN_AS_NODE=1，子进程会继承；
+ * 此时 Electron 退化为纯 Node，require('electron') 只返回包路径字符串，
+ * app 为 undefined，报错是难懂的 "Cannot read properties of undefined (reading 'whenReady')"。
+ * 双击 exe 不会有此变量，但从宿主终端启动会踩到——提前拦下并给可执行提示。
+ */
+if (process.env.ELECTRON_RUN_AS_NODE) {
+  console.error('[错误] 检测到 ELECTRON_RUN_AS_NODE=1：Electron 已退化为纯 Node，无法创建窗口。')
+  console.error('        启动前清除该变量：bash 用 unset ELECTRON_RUN_AS_NODE，cmd 用 set ELECTRON_RUN_AS_NODE=')
+  process.exit(2)
+}
+
+const path = require('path')
+const { app, BrowserWindow, dialog } = require('electron')
+const B = require('./backend')
+
+/** 纸面色，与 styles/app.css 的 --paper 一致，减少窗口出现的白闪 */
+const BACKGROUND = '#eef0ec'
+
+let mainWindow = null
+let backend = null
+let quitting = false
+
+/* ---------------- 窗口 ---------------- */
+
+function createWindow(url) {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 680,
+    title: '物理作业批改',
+    backgroundColor: BACKGROUND,
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  })
+
+  // 先隐藏、渲染就绪后再显示，避免白屏
+  win.once('ready-to-show', function () {
+    win.show()
+  })
+
+  win.on('closed', function () {
+    mainWindow = null
+  })
+
+  win.loadURL(url)
+  return win
+}
+
+/* ---------------- 后端 ---------------- */
+
+/**
+ * 解析窗口应加载的地址。
+ * - GRADER_URL 存在：调试用，直接指向已在跑的服务（不起后端）
+ * - 否则：自己起 Python 后端，等它就绪后返回其地址
+ */
+async function resolveTargetUrl() {
+  if (process.env.GRADER_URL) return process.env.GRADER_URL
+
+  const appPath = app.getAppPath()
+  const repoRoot = path.dirname(appPath)
+  const paths = B.resolvePaths(repoRoot, process.resourcesPath)
+  const dataDir = B.resolveDataDir()
+
+  backend = await B.startBackend({
+    pythonExe: paths.runtimePython,
+    serverPath: paths.serverPath,
+    appRoot: paths.backendRoot,
+    dataDir: dataDir,
+    parentPid: process.pid,
+    onLog: function (line) {
+      const t = String(line).trim()
+      if (t) console.log('[backend] ' + t)
+    },
+  })
+  return backend.url
+}
+
+/** 显式收尸：不等子进程自然退出，避免关窗后端口仍被占用 */
+function stopBackend() {
+  if (!backend || !backend.child || backend.child.killed) {
+    backend = null
+    return
+  }
+  try {
+    backend.child.kill()
+  } catch (e) {
+    /* 子进程已退出 */
+  }
+  backend = null
+}
+
+/* ---------------- 启动 ---------------- */
+
+async function boot() {
+  let url
+  try {
+    url = await resolveTargetUrl()
+  } catch (e) {
+    const detail = e && e.message ? e.message : String(e)
+    dialog.showErrorBox(
+      '后端启动失败',
+      'Python 后端未能启动，界面无法加载。\n\n原因：' + detail +
+      '\n\n排查：\n' +
+      '1. 确认端口 8731~8770 未被占用\n' +
+      '2. 确认安装目录完整（runtime\\python.exe 与 server\\app.py 存在）\n' +
+      '3. 数据目录：' + B.resolveDataDir()
+    )
+    app.quit()
+    return
+  }
+
+  mainWindow = createWindow(url)
+}
+
+/* 单实例：第二次双击只唤起已有窗口，不起第二个后端 */
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', function () {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    }
+  })
+
+  app.whenReady().then(boot)
+
+  // macOS：点 Dock 图标且无窗口时重建
+  app.on('activate', function () {
+    if (BrowserWindow.getAllWindows().length === 0) boot()
+  })
+
+  app.on('window-all-closed', function () {
+    app.quit()
+  })
+
+  // 退出前收后端；用标志防止重复 kill
+  app.on('before-quit', function () {
+    if (quitting) return
+    quitting = true
+    stopBackend()
+  })
+
+  // 兜底：进程即将结束时再收一次（异常退出路径）
+  process.on('exit', stopBackend)
+}

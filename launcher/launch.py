@@ -114,12 +114,20 @@ def pick_port(candidates, host=HOST):
 
 
 # ---------------- 健康检查 ----------------
+# 本机回环不得经过任何代理。
+# urllib 默认读 http_proxy/HTTP_PROXY：用户机器上装了代理软件时，对 127.0.0.1 的请求
+# 会被转给代理（返回 502），表现为「服务明明起来了却一直判未就绪、启动器等到超时」。
+# Windows 上恰好因为系统 bypass 列表包含 127.0.0.1 而侥幸正常，但这是环境巧合，
+# 换机器或 Linux 部署即失效。Node 侧 http.get 天然不读代理变量，这里必须对齐。
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def health_ok(base_url, timeout=1.0):
     if not base_url:
         return False
     url = base_url.rstrip('/') + HEALTH_PATH
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with _NO_PROXY_OPENER.open(url, timeout=timeout) as r:
             return r.status == 200
     except (urllib.error.URLError, OSError, ValueError):
         return False

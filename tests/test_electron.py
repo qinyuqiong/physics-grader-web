@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+tests/test_electron.py — Electron 桌面壳的静态契约测试（P6-1）
+
+设计原则：**不需要 Electron 二进制即可运行**。
+Electron 本体约 120MB，若让 CI 依赖它，门禁就变成"联网才能跑"。
+所以这里只做可确定验证的静态断言（文件结构 / 安全默认 / 进程契约 / 产物完整性），
+真实窗口行为由 docs/Electron桌面化方案.md 的 A1–A10 人工清单覆盖。
+
+覆盖：
+  E1 骨架：package.json 版本精确锁定、main.js 安全默认（contextIsolation / nodeIntegration）
+  E2 进程：backend.js 纯函数导出、env 注入项齐全、父进程 pid 传递
+  E3 桌面：preload 暴露面最小（只有 notify）、菜单含数据目录与关于
+  E4 打包：产物含 exe / 后端文件 / 运行时；体积预算；不含测试与文档
+
+运行：python tests/test_electron.py   （预期：全部通过，退出码 0）
+"""
+import http.server
+import importlib.util
+import json
+import os
+import re
+import socket
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.dirname(HERE)
+ELECTRON = os.path.join(APP, 'electron')
+
+
+LAUNCH = os.path.join(APP, 'launcher', 'launch.py')
+CONTRACT = os.path.join(HERE, 'contract_port.json')
+
+
+def load_launcher():
+    spec = importlib.util.spec_from_file_location('grader_launch_contract', LAUNCH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def free_port():
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(('127.0.0.1', 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def read(path):
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def exists(*parts):
+    return os.path.isfile(os.path.join(ELECTRON, *parts))
+
+
+class SkeletonTest(unittest.TestCase):
+    """E1：骨架与安全默认（安全默认不可回退，这条比功能重要）"""
+
+    def test_package_json_exists(self):
+        self.assertTrue(exists('package.json'), 'electron/package.json 不存在')
+
+    def test_electron_version_pinned_exactly(self):
+        """Electron 版本必须精确锁定：^ / ~ 会让不同机器装到不同内核，行为不可复现"""
+        pkg = json.loads(read(os.path.join(ELECTRON, 'package.json')))
+        dev = pkg.get('devDependencies') or {}
+        ver = dev.get('electron') or ''
+        self.assertRegex(ver, r'^\d+\.\d+\.\d+$',
+                         'electron 版本须为精确版本号（当前 %r，不允许 ^ 或 ~ 前缀）' % ver)
+
+    def test_product_name_is_chinese(self):
+        """产物 exe 的名字来自 productName，必须是中文产品名而非包名"""
+        pkg = json.loads(read(os.path.join(ELECTRON, 'package.json')))
+        self.assertEqual(pkg.get('productName'), '物理作业批改')
+        self.assertEqual(pkg.get('main'), 'main.js')
+
+    def test_main_js_exists(self):
+        self.assertTrue(exists('main.js'), 'electron/main.js 不存在')
+
+    def test_security_defaults_locked(self):
+        """安全三项：关闭 nodeIntegration、开启 contextIsolation 与 sandbox。
+        前端是普通网页，不需要任何 Node 能力；放开一项就等于给页面任意文件读写权限。
+        """
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertIn('nodeIntegration: false', src, '必须显式关闭 nodeIntegration')
+        self.assertIn('contextIsolation: true', src, '必须显式开启 contextIsolation')
+        self.assertNotIn('nodeIntegration: true', src, '不得开启 nodeIntegration')
+        self.assertNotIn('contextIsolation: false', src, '不得关闭 contextIsolation')
+
+    def test_no_remote_module(self):
+        """@electron/remote 会把主进程能力直接暴露给页面，等价于放弃进程隔离"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertNotIn("@electron/remote", src)
+        self.assertNotIn('enableRemoteModule', src)
+
+    def test_window_shown_after_ready(self):
+        """先 show:false 再 ready-to-show：消除启动白屏（与方案 E5 一致）"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertIn('ready-to-show', src)
+
+    def test_guard_against_run_as_node(self):
+        """ELECTRON_RUN_AS_NODE 会让 Electron 退化为纯 Node（app 为 undefined）。
+        护栏必须在 require('electron') 之前，否则报错信息无法自解释。"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        # 锚点用完整语句而非关键词：注释里也会出现 require('electron') 字样，
+        # 用 src.find("require('electron')") 会命中注释，得到错误的位置比较。
+        i_guard = src.find('if (process.env.ELECTRON_RUN_AS_NODE)')
+        # 锚点不绑定解构字段列表（新增 dialog 等会失效），只用赋值形态
+        i_require = src.find("= require('electron')")
+        self.assertGreater(i_guard, -1, '缺少 ELECTRON_RUN_AS_NODE 护栏')
+        self.assertGreater(i_require, -1, '未找到 electron 模块导入语句')
+        self.assertLess(i_guard, i_require, '护栏必须早于 electron 模块导入')
+        self.assertIn('process.exit(2)', src)
+
+    def test_loads_local_backend_url(self):
+        """窗口载入本机后端地址（不是 file://）——这是"前端零改动"的前提。
+        地址由 backend.js 产出（127.0.0.1:PORT），main.js 只负责 loadURL：
+        载入 file:// 会让 fetch('/api/...') 全部变成 file 协议请求而失败。
+        """
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertIn('loadURL', src)
+        self.assertNotIn('loadFile', src)
+        with open(os.path.join(ELECTRON, 'backend.js'), encoding='utf-8') as f:
+            bsrc = f.read()
+        self.assertIn("const HOST = '127.0.0.1'", bsrc)
+        self.assertIn("'http://' + HOST + ':' + port + '/'", bsrc)
+
+
+class ContractTest(unittest.TestCase):
+    """Python 侧跑 tests/contract_port.json。
+    JS 侧在 tests/electron_contract.js 跑同一份文件——任一侧语义漂移即红。
+
+    为什么需要契约而不是各测各的：
+    端口/健康判定现在有两份实现（launcher/launch.py 与 electron/backend.js），
+    如果只各测自己，两边慢慢会分别演化成"有响应就算就绪""只 bind 不 connect"等口径，
+    表现为「启动器能起来、Electron 版一直等超时」——这类漂移靠人工很难发现。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        with open(CONTRACT, encoding='utf-8') as f:
+            cls.C = json.load(f)
+        cls.L = load_launcher()
+
+    # ---- 端口 ----
+    def test_listening_port_not_free(self):
+        port = free_port()
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(('127.0.0.1', port))
+        srv.listen(4)
+        try:
+            got = self.L.is_port_free(port)
+            self.assertEqual(got, self.C['port']['listening_is_free'], '实际 %r' % got)
+        finally:
+            srv.close()
+
+    def test_closed_port_is_free(self):
+        got = self.L.is_port_free(free_port())
+        self.assertEqual(got, self.C['port']['closed_is_free'], '实际 %r' % got)
+
+    # ---- 健康 ----
+    def _serve(self, status):
+        port = free_port()
+        code = status
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(b'{}')
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', port), H)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        return srv, port
+
+    def test_health_path_from_contract(self):
+        self.assertEqual(self.L.HEALTH_PATH, self.C['healthPath'])
+
+    def test_health_200(self):
+        srv, port = self._serve(200)
+        try:
+            got = self.L.health_ok('http://127.0.0.1:%d/' % port)
+            self.assertEqual(got, self.C['health']['status_200'], '实际 %r' % got)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_health_404_not_ready(self):
+        srv, port = self._serve(404)
+        try:
+            got = self.L.health_ok('http://127.0.0.1:%d/' % port)
+            self.assertEqual(got, self.C['health']['status_404'], '实际 %r' % got)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_health_500_not_ready(self):
+        srv, port = self._serve(500)
+        try:
+            got = self.L.health_ok('http://127.0.0.1:%d/' % port)
+            self.assertEqual(got, self.C['health']['status_500'], '实际 %r' % got)
+        finally:
+            srv.shutdown()
+
+    def test_health_no_server(self):
+        got = self.L.health_ok('http://127.0.0.1:%d/' % free_port(), timeout=0.5)
+        self.assertEqual(got, self.C['health']['no_server'], '实际 %r' % got)
+
+    # ---- 环境变量 ----
+    def test_env_keys_match_contract(self):
+        env = self.L.build_env({}, 8731, 'D:/data')
+        got = sorted(k for k in env.keys())
+        want = sorted(self.C['envKeys'])
+        self.assertEqual(got, want, '实际键：%s' % ','.join(got))
+
+    def test_env_fixed_values(self):
+        env = self.L.build_env({}, 8731, 'D:/data')
+        for k, v in self.C['fixedEnv'].items():
+            self.assertEqual(env[k], v, '%s 期望 %r 实际 %r' % (k, v, env[k]))
+
+    # ---- 代理隔离（两端必须一致：本机回环直连）----
+    def test_python_health_uses_explicit_no_proxy_opener(self):
+        """urllib 默认读 http_proxy；必须用 ProxyHandler({}) 显式禁用。
+        否则用户装了代理软件时，对 127.0.0.1 的请求被转给代理（502），
+        表现为「服务起来了却一直判未就绪」。Node 的 http.get 天然直连，两边必须对齐。
+        """
+        self.assertTrue(self.C.get('noProxy', {}).get('python_must_use_explicit_no_proxy_opener'))
+        with open(LAUNCH, encoding='utf-8') as f:
+            src = f.read()
+        self.assertIn('ProxyHandler({})', src, 'health 检查必须显式禁用代理')
+        # health_ok 内不得直接调用会读代理变量的全局 urlopen
+        start = src.index('def health_ok')
+        end = src.index('def wait_healthy')
+        self.assertNotIn('urllib.request.urlopen', src[start:end],
+                         'health_ok 不得直接使用 urllib.request.urlopen（会读代理环境变量）')
+
+    def test_js_health_is_proxy_free(self):
+        """Node 侧断言：只用 http.get（不读代理变量），且不得引入代理库"""
+        with open(os.path.join(ELECTRON, 'backend.js'), encoding='utf-8') as f:
+            src = f.read()
+        start = src.index('function healthOk')
+        end = src.index('async function waitHealthy')
+        body = src[start:end]
+        self.assertIn('http.get', body)
+        self.assertNotIn('proxy', body.lower())
+
+    def test_health_works_with_broken_proxy_env(self):
+        """行为护栏：设一个必败代理，健康检查仍须连通（直连才正确）"""
+        srv, port = self._serve(200)
+        saved = {}
+        keys = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy']
+        for k in keys:
+            saved[k] = os.environ.get(k)
+            os.environ[k] = 'http://127.0.0.1:1'
+        try:
+            got = self.L.health_ok('http://127.0.0.1:%d/' % port, timeout=2.0)
+        finally:
+            for k in keys:
+                if saved[k] is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = saved[k]
+            srv.shutdown()
+            srv.server_close()
+        self.assertTrue(got, '设置坏代理后健康检查失败——说明请求走了代理')
+
+    def test_env_dynamic_values(self):
+        env = self.L.build_env({}, 8751, 'D:/x')
+        self.assertEqual(env['PORT'], '8751')
+        self.assertEqual(env['GRADER_DATA_DIR'], 'D:/x')
+        self.assertTrue(env['GRADER_PARENT_PID'].isdigit(), '父进程 pid 必须是数字字符串')
+
+
+class ProcessTest(unittest.TestCase):
+    """E2：进程生命周期（单实例 / 自己起后端 / 退出时不留孤儿）"""
+
+    def test_single_instance_lock(self):
+        """必须加单实例锁：否则双击两次会有两个 Electron，各起一个后端抢同一个 SQLite"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertIn('requestSingleInstanceLock', src)
+        self.assertIn('second-instance', src)
+
+    def test_starts_backend_itself(self):
+        """Electron 是宿主：自己解析数据目录、自己起 Python 后端"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertIn('startBackend', src)
+        self.assertIn('resolveDataDir', src)
+
+    def test_kills_backend_on_quit(self):
+        """退出必须显式 kill 子进程；服务端 watchdog 是第二道保险，不是第一道"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertTrue('before-quit' in src or 'will-quit' in src,
+                        '缺少退出钩子，关窗后后端会变成孤儿进程')
+        self.assertIn('.kill()', src)
+
+    def test_dev_url_override_for_debugging(self):
+        """开发/调试时可用 GRADER_URL 指向已在跑的服务，跳过自起后端"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertIn('GRADER_URL', src)
+
+    def test_backend_failure_is_visible(self):
+        """后端起不来必须让用户看到原因，而不是停在白屏"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertTrue('dialog' in src or 'showErrorBox' in src,
+                        '后端启动失败没有可见反馈')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

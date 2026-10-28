@@ -1,0 +1,16 @@
+{
+  "name": "physics-grader-desktop",
+  "productName": "物理作业批改",
+  "version": "0.11.0",
+  "description": "物理作业批改桌面端（Electron 壳 + 本机 Python 后端）",
+  "main": "main.js",
+  "private": true,
+  "author": "yuqiong",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev"
+  },
+  "devDependencies": {
+    "electron": "45.1.0"
+  }
+}
