@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 import zipfile
 from datetime import datetime
 
@@ -59,6 +60,53 @@ if exist "%BASE%runtime\\pythonw.exe" (
   start "" pythonw.exe "%BASE%launcher\\launch.py"
 )
 '''
+
+
+# ---------------- 便携运行时（M4） ----------------
+RUNTIME_VERSION = '3.13.12'
+RUNTIME_URL = 'https://www.python.org/ftp/python/{v}/python-{v}-embed-amd64.zip'
+RUNTIME_SHA256 = {
+    # 官方 CPython embeddable（amd64）字节级校验，防止被篡改或下到半截文件
+    '3.13.12': '76f238f606250c87c6beac75dccd35ee99070a13490555936abb6cb64ecce3d0',
+}
+
+
+def fetch_runtime(version=RUNTIME_VERSION, cache_dir=None):
+    """下载并解压便携 Python 运行时，返回解压目录（幂等：已存在且校验通过则复用）"""
+    cache_dir = cache_dir or os.path.join(repo_root(), '.cache', 'runtime')
+    os.makedirs(cache_dir, exist_ok=True)
+    zip_path = os.path.join(cache_dir, 'python-%s-embed-amd64.zip' % version)
+    want = RUNTIME_SHA256.get(version)
+
+    def digest(path):
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            for b in iter(lambda: f.read(65536), b''):
+                h.update(b)
+        return h.hexdigest()
+
+    if not os.path.isfile(zip_path) or (want and digest(zip_path) != want):
+        url = RUNTIME_URL.format(v=version)
+        print('下载运行时：%s' % url)
+        tmp = zip_path + '.part'
+        with urllib.request.urlopen(url, timeout=180) as r, open(tmp, 'wb') as f:
+            shutil.copyfileobj(r, f)
+        got = digest(tmp)
+        if want and got != want:
+            os.remove(tmp)
+            raise SystemExit('运行时校验失败：期望 %s，实际 %s' % (want, got))
+        os.replace(tmp, zip_path)
+        print('运行时 sha256：%s' % got)
+
+    out_dir = os.path.join(cache_dir, 'py' + version.replace('.', ''))
+    marker = os.path.join(out_dir, 'python.exe')
+    if not os.path.isfile(marker):
+        os.makedirs(out_dir, exist_ok=True)
+        with zipfile.ZipFile(zip_path) as z:
+            z.extractall(out_dir)
+    if not os.path.isfile(marker):
+        raise SystemExit('运行时解压失败：%s 不存在' % marker)
+    return out_dir
 
 
 def repo_root():
@@ -239,12 +287,18 @@ def main(argv=None):
     ap.add_argument('--version', default=None, help='版本号（默认取 git tag）')
     ap.add_argument('--zip', action='store_true', help='额外打 zip 并写 sha256')
     ap.add_argument('--runtime-dir', default=None, help='便携 Python 运行时目录（M4）')
+    ap.add_argument('--download-runtime', action='store_true',
+                    help='下载官方 embeddable Python 并打入包内（离线可用，M4）')
+    ap.add_argument('--python-version', default=RUNTIME_VERSION, help='便携运行时版本')
     ap.add_argument('--no-clean', action='store_true', help='不清理已存在的输出目录')
     args = ap.parse_args(argv)
 
     version = detect_version(args.version)
+    runtime_dir = args.runtime_dir
+    if args.download_runtime:
+        runtime_dir = fetch_runtime(args.python_version)
     out_dir = args.out or os.path.join(repo_root(), 'dist', '%s-%s' % (APP_NAME, version))
-    out_dir, manifest = build(out_dir, version, args.runtime_dir, clean=not args.no_clean)
+    out_dir, manifest = build(out_dir, version, runtime_dir, clean=not args.no_clean)
 
     print('产物目录：%s' % out_dir)
     print('文件数：%d　体积：%.2f MB　便携运行时：%s' % (

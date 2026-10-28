@@ -149,5 +149,54 @@ class PackageTest(unittest.TestCase):
         self.assertIn(digest, content)
 
 
+RUNTIME_CACHE = os.path.join(APP, '.cache', 'runtime')
+
+
+@unittest.skipUnless(os.path.isfile(os.path.join(RUNTIME_CACHE,
+                    'python-3.13.12-embed-amd64.zip')), '本地无便携运行时缓存，跳过便携包测试')
+class PortableTest(unittest.TestCase):
+    """带运行时的包：目标机没装 Python 也能跑（M4）"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='grader-pkg-portable-')
+        self.B = load_build()
+        self.rt = os.path.join(RUNTIME_CACHE, 'py313')
+        self.out, self.manifest = self.B.build(os.path.join(self.tmp, 'pkg'), '9.9.9', runtime_dir=self.rt)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_runtime_bundled_and_runnable(self):
+        py = os.path.join(self.out, 'runtime', 'python.exe')
+        self.assertTrue(os.path.isfile(py), '包内缺少 runtime/python.exe')
+        self.assertTrue(os.path.isfile(os.path.join(self.out, 'runtime', 'pythonw.exe')), '缺少无窗口解释器')
+        self.assertTrue(self.manifest['portable'])
+        out = subprocess_run([py, '-c', 'import http.server, sqlite3, json, urllib.request; print("ok")'])
+        self.assertEqual(out.strip(), 'ok', out)
+
+    def test_portable_size_under_budget(self):
+        mb = self.manifest['totalBytes'] / 1024.0 / 1024.0
+        self.assertLess(mb, 30.0, '便携包体积 %.1f MB 超出预算' % mb)
+
+    def test_no_test_or_doc_files(self):
+        bad = []
+        for dirpath, _, filenames in os.walk(self.out):
+            rel = os.path.relpath(dirpath, self.out).replace(os.sep, '/')
+            if rel.split('/')[0] in ('tests', 'docs', 'scripts'):
+                bad.append(rel)
+            for name in filenames:
+                if name.endswith(('.pyc', '.pdb')):
+                    bad.append(os.path.join(rel, name))
+        self.assertEqual(bad, [], '运行时里混入测试/文档文件：%s' % bad[:5])
+
+
+def subprocess_run(cmd):
+    import subprocess
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise AssertionError(r.stdout + r.stderr)
+    return r.stdout
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

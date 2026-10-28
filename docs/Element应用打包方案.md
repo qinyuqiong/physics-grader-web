@@ -155,7 +155,7 @@
 | 运行实测 | 从 `dist/物理作业批改-0.10.0/launcher/launch.py` 启动（独立端口 8751 + 独立数据目录）→ 首页与 `/api/session` **200**、`views/settings.js` 含新卡片、`launcher/launch.py` 请求 **404**（静态边界仍有效）；数据目录生成 `app.db / files / logs / runtime.json`（**数据在包外**）；强杀启动器 → 4s 内端口 **000** |
 | 测试 | 完整性（21 项必需文件）、边界（tests/docs/dist/.pyc 不进包、不含 `publicConfig.js`）、清单 sha256 与磁盘逐项一致、体积 < 5MB、重复打包文件集合一致、运行时目录缺失时明确报错、zip 与摘要 |
 
-### M4 离线运行时（便携包）
+### M4 离线运行时（便携包）——✅ 已完成（2026-10-28）
 
 | 项 | 内容 |
 | --- | --- |
@@ -163,6 +163,17 @@
 | 改动文件 | `scripts/build_package.py`（`--portable` 分支）、`packaging/python/`（embeddable 运行时获取与校验脚本） |
 | 步骤 | ① 取得官方 embeddable Python（Windows amd64，~10MB）并改写 `python3xx._pth`（放开 `import site` 与 `sys.path`）；② 打包时复制进 `runtime/`；③ **我们零第三方依赖** → 无需 pip；④ 校验包内 `runtime\python.exe -c "import http.server, sqlite3, json, urllib.request"` 通过 |
 | 验证断言 | 断网 + 无 Python 的机器上双击可启动并完成"登录→建任务→上传"；包体积 < 25MB；运行时不含 `pip` 缓存与 tkinter 等大件 |
+
+**M4 执行记录（实测）**
+
+| 项 | 落地情况 |
+| --- | --- |
+| 运行时 | 官方 CPython **3.13.12 embeddable amd64**（10.9 MB zip）；`fetch_runtime()` 下载 → **sha256 固定校验**（`76f238f6…`，防篡改/防半截文件）→ 解压缓存到 `.cache/runtime/`（已 gitignore） |
+| 打包 | `python scripts/build_package.py --download-runtime --zip`；运行时打进 `runtime/`，`启动.vbs`/`启动.cmd` 优先用它，找不到才回落系统 pythonw |
+| 关键洞察 | 我们**零第三方依赖**（只用标准库），所以便携包不需要 pip / site-packages，运行时就是原样解压的官方 embeddable |
+| 产物 | 66 个文件 / **20.47 MB**；外层 zip **10.53 MB** + `.sha256`（`d1333c31…`） |
+| 实测（模拟目标机无 Python） | 用包内 `runtime/pythonw.exe` 启动（父与子均走包内解释器）→ 8761 首页与 `/api/session` **200**、`/api/settings` 未登录 **401**、数据目录生成 `app.db/files/logs/runtime.json`（包外）；强杀 → 4s 内端口 **000** |
+| 测试 | 便携包 3 项（`runtime/python.exe` 与 `pythonw.exe` 存在且能 `import http.server/sqlite3/json`、体积 < 30MB、运行时不混入 tests/docs/.pyc）；**无缓存时自动 skip**，不让 CI 依赖网络 |
 
 ### M5 数据目录分离与安全加固——✅ 已完成（2026-10-28）
 

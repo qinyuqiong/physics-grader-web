@@ -82,10 +82,18 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 
 node tests/run_all.js          # 纯逻辑单测（当前 112 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/设置校验/视图契约/缩略图/脚本图）
 python tests/test_launcher.py  # 启动器（当前 11 项：端口/探活/运行态/复用/端到端启停）
-python tests/test_package.py   # 打包（当前 8 项：完整性/边界/清单 sha256/幂等/体积/zip）
+python tests/test_package.py   # 打包（当前 11 项：完整性/边界/清单 sha256/幂等/体积/zip/便携运行时）
 python tests/smoke_server.py   # 服务端冒烟（当前 72 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
 node tests/e2e/ui_flow.js      # 浏览器全链路（当前 109 项，需先起服务与 mock，见 tests/e2e/README.md）
 ```
+
+**打一个可双击的分发包**（路线 C；加 `--download-runtime` 则目标机无需装 Python）：
+
+```bash
+python scripts/build_package.py --zip                      # dist/物理作业批改-<版本>/ + zip + sha256
+python scripts/build_package.py --download-runtime --zip   # 便携包（约 20MB / zip 10MB，离线可用）
+```
+产物里双击 `启动.vbs` 即可运行；数据落在 `%APPDATA%\物理作业批改`（设置页可看真实路径）。
 
 **提交前必须 `./scripts/ci.sh` 全绿**；改动涉及前端交互、脚本图或静态资源时，再跑一次 `--e2e`。
 
