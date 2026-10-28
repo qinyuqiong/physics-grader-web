@@ -571,6 +571,17 @@ async function setRoster(page, cls, names) {
     check('已配置的 Key 只显示状态与掩码（不回显明文）',
       (await page.textContent('#settingsBody')).indexOf('已配置') > -1)
 
+    // M5：数据目录可见可复制——老师才知道备份什么
+    var dataDirText = (await page.textContent('#dataDirPath')).trim()
+    check('设置页显示数据目录', /data$/i.test(dataDirText) && dataDirText.length > 6, dataDirText)
+    check('给出备份口径提示', (await page.textContent('#settingsBody')).indexOf('备份') > -1)
+    await page.click('#btnCopyDataDir')
+    await page.waitForFunction(function () {
+      return document.querySelector('#toast').textContent.indexOf('已复制') > -1
+    }, { timeout: 8000 })
+    var clipPath = await page.evaluate(() => navigator.clipboard.readText())
+    check('复制路径写入剪贴板且与展示一致', clipPath.trim() === dataDirText, clipPath + ' vs ' + dataDirText)
+
     // 改端点/模型/Key/并发 → 保存
     await page.fill('#setBase', 'https://api.example.com/v1')
     await page.fill('#setModel', 'gpt-test')

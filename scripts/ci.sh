@@ -36,6 +36,9 @@ step "服务端冒烟（真实 HTTP + SQLite）"
 step "启动器（端口/探活/运行态/端到端启停）"
 "$PY" tests/test_launcher.py
 
+step "打包产物（完整性/边界/清单校验/幂等）"
+"$PY" tests/test_package.py
+
 if [ "$WITH_E2E" = "1" ]; then
   step "真实浏览器全链路（Playwright）"
   ./scripts/e2e.sh

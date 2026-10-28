@@ -89,6 +89,22 @@
       '<p class="muted" style="margin-top:8px">并发越高判分越快，但上游限流概率上升；重试与退避用于应对网络抖动。</p>' +
       '</div>'
 
+    // 数据与备份：数据在安装目录之外，老师必须知道"东西在哪"才谈得上备份
+    html += '<div class="card"><h4>数据与备份</h4>' +
+      '<label style="margin-top:10px">数据目录</label>' +
+      '<p class="mono" id="dataDirPath" style="word-break:break-all;background:var(--surface-2);' +
+      'border:1px solid var(--line);border-radius:2px;padding:8px 10px">' +
+      h.escapeHtml(view.dataDir || '（未知）') + '</p>' +
+      '<div class="row" style="margin-top:8px">' +
+      '<button class="btn btn-sm" id="btnCopyDataDir" type="button">复制路径</button>' +
+      '<span class="muted">备份＝整目录复制（含 app.db、files/、settings.json）</span></div>' +
+      '<p class="muted" style="margin-top:8px">数据库、作业图片、接口凭据都在这个目录里；' +
+      '复制它即完成备份，换机时把它放回同一路径即可恢复。</p>' +
+      (view.logFile ? '<p class="muted" style="margin-top:4px">运行日志：<span class="mono">' +
+        h.escapeHtml(view.logFile) + '</span></p>' : '') +
+      '<p class="muted" style="margin-top:4px">日志与数据内含凭据与学情信息，拷贝给别人前请先清理。</p>' +
+      '</div>'
+
     html += '<div class="card"><div class="row">' +
       '<button class="btn btn-primary" id="btnSaveSettings" type="button">保存设置</button>' +
       '<button class="btn" id="btnResetSettings" type="button">放弃修改</button>' +
@@ -163,8 +179,32 @@
     })
   }
 
+  function copyPath() {
+    const h = need()
+    const el = h.$('#dataDirPath')
+    const text = el ? el.textContent.trim() : ''
+    if (!text) return
+    const done = function () { h.toast('数据目录路径已复制') }
+    const fail = function (e) { h.toast('复制失败：' + (e && e.message ? e.message : e)) }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(fail)
+      return
+    }
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    try {
+      document.execCommand('copy') ? done() : fail(new Error('浏览器不允许剪贴板写入'))
+    } catch (e) { fail(e) } finally { document.body.removeChild(ta) }
+  }
+
   function bindForm() {
     const h = need()
+    const copyBtn = h.$('#btnCopyDataDir')
+    if (copyBtn) copyBtn.onclick = copyPath
     const saveBtn = h.$('#btnSaveSettings')
     if (saveBtn) saveBtn.onclick = save
     const resetBtn = h.$('#btnResetSettings')

@@ -246,6 +246,9 @@ def settings_public_view():
         },
         'sources': {'llm': eff['source']},  # 与 grader/settings.js 的 describeSources 同构
         'editable': True,
+        # 数据在包外：告诉老师"东西存在哪"，备份/迁移才有落点（P5-1 M5）
+        'dataDir': DATA_DIR,
+        'logFile': os.path.join(DATA_DIR, 'logs', 'app.log'),
     }
 
 

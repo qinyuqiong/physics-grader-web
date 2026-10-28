@@ -29,7 +29,7 @@
 | `server/` | 自部署模式 Python 单端口服务（stdlib 零依赖） |
 | `tests/` | `run_all.js`（node 纯逻辑单测）+ `smoke_server.py`（服务端到端冒烟）+ `e2e/`（Playwright 全链路，含 mock LLM 与夹具生成） |
 | `launcher/` | `launch.py`（双击启动器：选端口/探活/运行态/守护）、`launch.vbs`（Windows 无黑窗入口）——打包用，P5-1 |
-| `scripts/` | `ci.sh` / `ci.cmd`（提交前门禁）、`e2e.sh`（一键起 mock + 服务 + 浏览器测试） |
+| `scripts/` | `ci.sh` / `ci.cmd`（提交前门禁）、`e2e.sh`（一键起 mock + 服务 + 浏览器测试）、`build_package.py`（产出可双击的分发目录 + 包清单 + zip） |
 | `docs/` | 工程文档：`项目架构分析与工作计划.md`、`部署与运维.md`、`技术决策记录.md`（ADR） |
 
 ## Git 约定
@@ -82,8 +82,9 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 
 node tests/run_all.js          # 纯逻辑单测（当前 112 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/设置校验/视图契约/缩略图/脚本图）
 python tests/test_launcher.py  # 启动器（当前 11 项：端口/探活/运行态/复用/端到端启停）
-python tests/smoke_server.py   # 服务端冒烟（当前 71 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
-node tests/e2e/ui_flow.js      # 浏览器全链路（当前 106 项，需先起服务与 mock，见 tests/e2e/README.md）
+python tests/test_package.py   # 打包（当前 8 项：完整性/边界/清单 sha256/幂等/体积/zip）
+python tests/smoke_server.py   # 服务端冒烟（当前 72 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
+node tests/e2e/ui_flow.js      # 浏览器全链路（当前 109 项，需先起服务与 mock，见 tests/e2e/README.md）
 ```
 
 **提交前必须 `./scripts/ci.sh` 全绿**；改动涉及前端交互、脚本图或静态资源时，再跑一次 `--e2e`。
