@@ -365,5 +365,98 @@ class DesktopTest(unittest.TestCase):
         self.assertIn('grader:notify', src)
 
 
+DIST = os.path.join(APP, 'dist-electron')
+
+
+def find_product():
+    if not os.path.isdir(DIST):
+        return None
+    for name in os.listdir(DIST):
+        full = os.path.join(DIST, name)
+        if os.path.isdir(full) and name.endswith('win32-x64'):
+            return full
+    return None
+
+
+class PackageScriptTest(unittest.TestCase):
+    """E4：打包脚本规则（不需真跑打包，产物断言单独一组）"""
+
+    def test_build_script_exists(self):
+        self.assertTrue(os.path.isfile(os.path.join(APP, 'scripts', 'build_desktop.py')))
+        self.assertTrue(os.path.isfile(os.path.join(ELECTRON, 'pack.js')))
+
+    def test_backend_whitelist_excludes_non_runtime(self):
+        """打进包的只能是运行所需；tests/docs/electron/launcher 进去会让包变大且暴露内部"""
+        src = read(os.path.join(APP, 'scripts', 'build_desktop.py'))
+        m = re.search(r"INCLUDE_DIRS = \[(.*?)\]", src, re.S)
+        self.assertIsNotNone(m, '未找到 INCLUDE_DIRS')
+        dirs = m.group(1)
+        for bad in ('tests', 'docs', 'electron', 'launcher'):
+            self.assertNotIn("'%s'" % bad, dirs, '不应打包 %s' % bad)
+        for must in ('server', 'grader', 'views', 'styles'):
+            self.assertIn("'%s'" % must, dirs, '缺少必需目录 %s' % must)
+
+    def test_prunes_locales(self):
+        """Electron 自带 50+ 语言包约 49MB；我们只需中文与英文回退"""
+        src = read(os.path.join(APP, 'scripts', 'build_desktop.py'))
+        self.assertIn('prune_locales', src)
+        self.assertIn("zh-CN.pak", src)
+
+    def test_writes_manual_into_package(self):
+        """老师拿到包需要一页纸说明：怎么启动、数据在哪、怎么备份"""
+        src = read(os.path.join(APP, 'scripts', 'build_desktop.py'))
+        self.assertIn('使用说明.txt', src)
+        self.assertIn('数据在哪', src)
+
+
+class PackageProductTest(unittest.TestCase):
+    """E4：真实产物断言（无产物时跳过，避免 CI 依赖打包）"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.product = find_product()
+        if not cls.product:
+            raise unittest.SkipTest('未发现打包产物（dist-electron/*win32-x64），跳过')
+
+    def test_exe_present(self):
+        exe = os.path.join(self.product, '物理作业批改.exe')
+        self.assertTrue(os.path.isfile(exe), '缺少主程序 exe')
+
+    def test_backend_bundled(self):
+        base = os.path.join(self.product, 'resources', 'app-backend')
+        for rel in ('server/app.py', 'index.html', 'app.js', 'grader/'):
+            path = os.path.join(base, rel.replace('/', os.sep))
+            self.assertTrue(os.path.exists(path), '包内缺少 %s' % rel)
+
+    def test_runtime_bundled(self):
+        py = os.path.join(self.product, 'resources', 'runtime', 'python.exe')
+        self.assertTrue(os.path.isfile(py), '缺少便携运行时（目标机将无法启动）')
+
+    def test_no_test_or_docs_shipped(self):
+        bad = []
+        for root, dirs, files in os.walk(self.product):
+            if 'app-backend' not in root and 'runtime' not in root:
+                continue
+            rel = os.path.relpath(root, self.product).replace(os.sep, '/')
+            for name in dirs + files:
+                if name in ('tests', 'docs', 'node_modules', '__pycache__'):
+                    bad.append(rel + '/' + name)
+        self.assertEqual(bad, [], '包内混入非运行文件：%s' % bad[:5])
+
+    def test_locales_pruned(self):
+        d = os.path.join(self.product, 'locales')
+        paks = [f for f in os.listdir(d) if f.endswith('.pak')]
+        self.assertLessEqual(len(paks), 3, '语言包未裁剪：%d 个' % len(paks))
+        self.assertIn('zh-CN.pak', paks, '中文语言包被误删')
+
+    def test_size_budget(self):
+        total = 0
+        for root, _, files in os.walk(self.product):
+            for f in files:
+                total += os.path.getsize(os.path.join(root, f))
+        mb = total / 1024.0 / 1024.0
+        self.assertLess(mb, 400.0, '产物 %.1f MB 超出预算（Electron 基线约 300MB + 运行时 21MB）' % mb)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

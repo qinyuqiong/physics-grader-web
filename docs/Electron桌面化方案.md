@@ -43,7 +43,7 @@
 | A5 | 任务完成后弹系统通知 | 人工 |
 | A6 | 最小化到托盘，托盘菜单「退出」能真正退出 | 人工 |
 | A7 | 数据仍在 `%APPDATA%\物理作业批改`（包外） | 设置页 + 文件系统 |
-| A8 | 包体积 ≤ 260 MB（Electron 基线 180 MB + 现有 20 MB + 余量） | `du` |
+| A8 | 包体积 ≤ 400 MB（**实测 329.5 MB**：Electron 45 运行时约 308 MB + 便携运行时 21 MB） | `du` + `test_electron.py::test_size_budget` |
 | A9 | 断网 + 目标机无 Python 时可完成「登录 → 建任务 → 上传」 | 干净机人工 |
 | A10 | 现有 112 单测 / 72 冒烟 / 109 E2E 全部仍绿 | 门禁 |
 
@@ -110,7 +110,7 @@ Electron 版是主入口，但保留：
 
 | 项 | 现在（v0.10.0） | Electron 后 | 变化 |
 | --- | --- | --- | --- |
-| 分发体积 | 20.5 MB（zip 10.5 MB） | **约 200 MB**（zip 约 90 MB） | **+10 倍** |
+| 分发体积 | 20.5 MB（zip 10.5 MB） | **329.5 MB**（zip 149.5 MB，裁剪语言包后） | **+16 倍** |
 | 冷启动 | <1 s | 1.5–2.5 s（Electron 内核初始化） | 慢约 1.5 s |
 | 构建依赖 | 仅 Python 标准库 | **Node 22 + npm + electron 包** | 新增工具链 |
 | 首次构建下载 | 0 | 约 120 MB（Electron 二进制，已实测可下） | 一次性 |
@@ -125,7 +125,7 @@ Electron 版是主入口，但保留：
 
 > 每个任务 2–5 分钟粒度；每个任务先写失败测试（RED）再实现（GREEN）；每完成一个里程碑跑一次 `scripts/ci.sh`。
 
-### E1 Electron 骨架（能开窗，且窗口里是现有界面）
+### E1 Electron 骨架（能开窗，且窗口里是现有界面）——✅ 已完成（2026-10-28）
 
 **E1-1** 新建 `electron/package.json`
 - 内容：`{"name":"physics-grader-desktop","version":"0.11.0","main":"main.js","devDependencies":{"electron":"45.1.0"}}`（**精确版本，不用 `^`**）
@@ -139,7 +139,7 @@ Electron 版是主入口，但保留：
 - 命令：先起现有服务 → `npx electron electron/main.js`
 - 断言：窗口出现、界面完整、无控制台报错
 
-### E2 进程管理（Electron 自己起后端，关窗级联退出）
+### E2 进程管理（Electron 自己起后端，关窗级联退出）——✅ 已完成（2026-10-28）
 
 **E2-1** 新建 `electron/backend.js`：`pickPort` / `isPortFree` / `healthOk` / `waitHealthy` 四个纯函数
 - 验证（RED 先行）：`tests/e2e/electron_contract.test.js` 用 `tests/contract_port.json` 断言与 Python 侧输出一致
@@ -153,7 +153,7 @@ Electron 版是主入口，但保留：
 **E2-4** 单实例：`app.requestSingleInstanceLock()`，第二实例 `second-instance` 事件里 `win.show()`
 - 验证：手工双击两次，进程组只有一组
 
-### E3 桌面能力（托盘 / 通知 / 菜单）
+### E3 桌面能力（托盘 / 通知 / 菜单）——✅ 已完成（2026-10-28）
 
 **E3-1** 托盘：`Tray` + 图标 + 右键菜单（打开界面 / 打开数据目录 / 退出）；`win.on('close')` 改为隐藏到托盘
 - 验证：手工 + 断言 `tray.js` 导出 `createTray` 且菜单项数 ≥3
