@@ -166,6 +166,28 @@ def clear_runtime(path):
 
 
 # ---------------- 子进程 ----------------
+def instance_ready(info, wait_seconds=8.0):
+    """运行态指向的实例是否可用（决定"再双击一次"是复用还是启动）
+
+    - ready 且健康        → 复用（只开界面）
+    - starting（另一实例正在启动）→ 短暂等待它就绪，**不能**自己另起一个服务
+    - 陈旧记录 / 健康失败 → 视为不可用，由调用方重新启动
+
+    starting 分支存在的理由：运行态在"服务已监听"之前就已落盘，此时 HTTP 尚未就绪。
+    若第二个实例把它当作"没有实例"，会另选端口起第二个服务操作同一个 data_dir，
+    两个进程并发写同一个 SQLite —— 这正是本函数要消灭的窗口。
+    """
+    info = info or {}
+    url = info.get('url')
+    if not url:
+        return False
+    if health_ok(url):
+        return True
+    if info.get('status') == 'starting':
+        return wait_healthy(url, timeout=min(float(wait_seconds), 8.0), interval=0.3)
+    return False
+
+
 def build_env(base_env, port, data_dir):
     env = dict(base_env or {})
     env['PORT'] = str(port)
@@ -253,7 +275,7 @@ def main(argv=None):
     # 已在跑 → 直接开界面（"再双击一次"应该只是聚焦，不是再起一个服务）
     if not args.force:
         info = read_runtime(runtime)
-        if info and health_ok(info.get('url')):
+        if info and instance_ready(info, args.wait):
             print('已在运行：' + info['url'])
             if not args.no_browser:
                 webbrowser.open(info['url'])
@@ -280,15 +302,20 @@ def main(argv=None):
         return 3
 
     try:
+        # 两阶段写运行态：先落 starting 占位，再等探活，就绪后转 ready。
+        # 顺序不能反——若等 wait_healthy 通过后才写，则在"服务已监听、文件未写"的窗口里，
+        # 连点两下的第二个实例读不到运行态 → 另选端口 → 第二个服务并发操作同一个 SQLite。
+        runtime_info = {
+            'port': port, 'pid': proc.pid, 'url': base_url,
+            'started_at': datetime.now().isoformat(timespec='seconds'),
+            'data_dir': data_dir, 'app_root': app_root(),
+        }
+        write_runtime(runtime, dict(runtime_info, status='starting'))
         if not wait_healthy(base_url, timeout=args.wait):
             print('[错误] 服务未在 %.0f 秒内就绪，日志末尾：\n%s' % (args.wait, _tail(log_path)))
             stop_child(proc)
             return 4
-        write_runtime(runtime, {
-            'port': port, 'pid': proc.pid, 'url': base_url,
-            'started_at': datetime.now().isoformat(timespec='seconds'),
-            'data_dir': data_dir, 'app_root': app_root(),
-        })
+        write_runtime(runtime, dict(runtime_info, status='ready'))
         print('服务已就绪：' + base_url)
         if not args.no_browser:
             webbrowser.open(base_url)

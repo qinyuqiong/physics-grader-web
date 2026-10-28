@@ -227,7 +227,14 @@ class ReuseTest(Base):
             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
             self.assertTrue(self.L.wait_healthy('http://127.0.0.1:%d' % port, timeout=20.0, interval=0.2))
-            info1 = self.L.read_runtime(runtime)
+            # 服务可访问 ≠ 运行态已落盘：轮询等待，不用时序巧合做断言
+            info1 = None
+            deadline = time.time() + 10.0
+            while time.time() < deadline and not info1:
+                info1 = self.L.read_runtime(runtime)
+                if not info1:
+                    time.sleep(0.1)
+            self.assertIsNotNone(info1, '服务已就绪但 runtime.json 10s 内仍未出现')
             t0 = time.time()
             second = subprocess.run(
                 [sys.executable, LAUNCH, '--port', str(port), '--data-dir', data_dir, '--no-browser'],
@@ -244,6 +251,115 @@ class ReuseTest(Base):
                 first.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 first.kill()
+
+
+class RuntimeOrderTest(Base):
+    """运行态必须在"服务就绪"之前落盘——否则连点两下会起两个服务操作同一个数据库"""
+
+    def test_runtime_written_before_health_wait(self):
+        """静态断言：首次 write_runtime 调用必须早于 wait_healthy 调用
+
+        语义：runtime.json 是「有人正在使用这个数据目录」的唯一信号。
+        若等 wait_healthy 通过后才写，则"服务已监听、文件未写入"的窗口里，
+        第二个实例会读不到文件 → 另选端口 → 起第二个服务 → 同一 SQLite 并发写入。
+        """
+        with open(LAUNCH, encoding='utf-8') as f:
+            src = f.read()
+        # 只在 main() 内比较：函数定义处也含 'wait_healthy(base_url'，全局 find 会误命中定义
+        main_src = src[src.index('def main('):]
+        i_write = main_src.find('write_runtime(runtime,')
+        i_wait = main_src.find('wait_healthy(base_url')
+        self.assertGreater(i_write, -1, '源码中未找到 write_runtime(runtime, 调用')
+        self.assertGreater(i_wait, -1, '源码中未找到 wait_healthy(base_url 调用')
+        self.assertLess(i_write, i_wait,
+                        '运行态写入早于探活：应先把"正在启动"落盘，再等健康检查')
+
+    def test_status_goes_starting_then_ready(self):
+        """两阶段：先写 starting 占位，就绪后转 ready；
+        第二个实例据此判断"该等一会儿"而不是"没有实例" """
+        port = free_port()
+        data_dir = os.path.join(self.tmp, 'data')
+        runtime = os.path.join(data_dir, 'runtime.json')
+        env = dict(os.environ)
+        env['GRADER_PASSWORD'] = 'launch-test'
+        env['OPENAI_API_KEY'] = ''
+        proc = subprocess.Popen(
+            [sys.executable, LAUNCH, '--port', str(port), '--data-dir', data_dir, '--no-browser'],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            self.assertTrue(self.L.wait_healthy('http://127.0.0.1:%d' % port, timeout=20.0, interval=0.2))
+            info = None
+            deadline = time.time() + 10.0
+            while time.time() < deadline:
+                info = self.L.read_runtime(runtime)
+                if info and info.get('status') == 'ready':
+                    break
+                time.sleep(0.1)
+            self.assertIsNotNone(info, 'runtime.json 未出现')
+            self.assertEqual(info.get('status'), 'ready', '就绪后状态应转为 ready：%s' % info)
+            self.assertEqual(info.get('port'), port)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+class StartingAwareTest(Base):
+    """第二个实例遇到"正在启动"的运行态：应短暂等待，而不是立刻另起服务"""
+
+    def test_second_instance_waits_for_starting(self):
+        """手工造一个 status=starting 的运行态，指向"端口已连、HTTP 不应答"的占位监听。
+
+        判据：第二个实例**放弃等待、另起服务**的时刻必须 ≥1.5s。
+        若它把 starting 当成"没有实例"，会在毫秒级直接启动新服务（旧行为）。
+        启动器正常启动后会一直守护子进程（不返回），所以用 Popen + 观察落盘时刻，
+        不能用 subprocess.run。
+        """
+        port = free_port()
+        data_dir = os.path.join(self.tmp, 'data')
+        os.makedirs(data_dir, exist_ok=True)
+        runtime = os.path.join(data_dir, 'runtime.json')
+        # 占位监听：accept 但不响应 → TCP 可连、HTTP 超时，模拟"服务正在初始化"
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(('127.0.0.1', port))
+        srv.listen(8)
+        self.L.write_runtime(runtime, {
+            'port': port, 'pid': os.getpid(), 'url': 'http://127.0.0.1:%d/' % port,
+            'started_at': '2026-01-01T00:00:00', 'data_dir': data_dir, 'status': 'starting',
+        })
+        env = dict(os.environ)
+        env['GRADER_PASSWORD'] = 'launch-test'
+        env['OPENAI_API_KEY'] = ''
+        t0 = time.time()
+        proc2 = subprocess.Popen(
+            [sys.executable, LAUNCH, '--port', str(port + 1), '--data-dir', data_dir,
+             '--no-browser', '--wait', '2'],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        changed_at = None
+        try:
+            deadline = t0 + 40
+            while time.time() < deadline:
+                info = self.L.read_runtime(runtime)
+                # pid 不再是"测试进程"→ 说明它已放弃等待、起了自己的服务并覆盖运行态
+                if info and info.get('pid') != os.getpid():
+                    changed_at = time.time() - t0
+                    break
+                time.sleep(0.05)
+        finally:
+            srv.close()
+            proc2.terminate()
+            try:
+                proc2.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc2.kill()
+
+        self.assertIsNotNone(changed_at, '第二个实例 40s 内既未等待也未启动，行为异常')
+        self.assertGreaterEqual(changed_at, 1.5,
+                                '放弃等待仅用 %.2fs，说明未识别 starting（会另起服务抢同一数据库）'
+                                % changed_at)
 
 
 if __name__ == '__main__':
