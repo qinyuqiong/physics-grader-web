@@ -34,6 +34,32 @@ const menuMod = require('./menu')
 /** 纸面色，与 styles/app.css 的 --paper 一致，减少窗口出现的白闪 */
 const BACKGROUND = '#eef0ec'
 
+/**
+ * 启动加载页（data: URI，不依赖网络也不依赖后端）。
+ * 后端要 1~2 秒才就绪，这段时间必须有可见反馈——否则老师双击后看不到任何反应，
+ * 会以为没启动成功而反复点击。配色与纸面一致，避免窗口出现时白闪。
+ */
+function loadingPage() {
+  const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<style>' +
+    'html,body{height:100%;margin:0}' +
+    'body{background:#eef0ec;color:#14181b;display:flex;flex-direction:column;' +
+    'align-items:center;justify-content:center;gap:14px;' +
+    'font-family:"Source Han Sans SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}' +
+    '.t{font-size:15px;font-weight:700;letter-spacing:.02em}' +
+    '.bar{width:180px;height:2px;background:rgba(23,69,110,.15);overflow:hidden;border-radius:2px}' +
+    '.bar i{display:block;width:60px;height:100%;background:#17456e;animation:mv 1.1s ease-in-out infinite}' +
+    '@keyframes mv{0%{transform:translateX(-60px)}100%{transform:translateX(180px)}}' +
+    '.d{font-size:12px;color:#5d6469}' +
+    '@media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}}' +
+    '</style></head><body>' +
+    '<div class="t">正在启动本地服务…</div>' +
+    '<div class="bar"><i></i></div>' +
+    '<div class="d">首次启动需要几秒，请勿重复双击</div>' +
+    '</body></html>'
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(html)
+}
+
 let mainWindow = null
 let backend = null
 let tray = null
@@ -160,6 +186,10 @@ function setupDesktop() {
 /* ---------------- 启动 ---------------- */
 
 async function boot() {
+  // 先给可见反馈，再起后端（顺序不可反：反了就是"双击后一两秒毫无反应"）
+  mainWindow = createWindow(loadingPage())
+  setupDesktop()
+
   let url
   try {
     url = await resolveTargetUrl()
@@ -177,8 +207,7 @@ async function boot() {
     return
   }
 
-  setupDesktop()
-  mainWindow = createWindow(url)
+  if (mainWindow) mainWindow.loadURL(url)
 }
 
 /* 单实例：第二次双击只唤起已有窗口，不起第二个后端 */

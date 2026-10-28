@@ -458,5 +458,32 @@ class PackageProductTest(unittest.TestCase):
         self.assertLess(mb, 400.0, '产物 %.1f MB 超出预算（Electron 基线约 300MB + 运行时 21MB）' % mb)
 
 
+class FirstRunTest(unittest.TestCase):
+    """E5：首屏体验——双击到后端就绪之间必须有可见反馈"""
+
+    def test_shows_loading_page_before_backend(self):
+        """后端启动要 1~2 秒。若这段时间没有窗口，用户会以为没反应并重复双击。
+        正确顺序：先建窗口显示"正在启动"，后端就绪后再 loadURL 真实地址。"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        i_win = src.find('mainWindow = createWindow(')
+        i_resolve = src.find('await resolveTargetUrl()')
+        self.assertGreater(i_win, -1, '未找到创建窗口调用')
+        self.assertGreater(i_resolve, -1, '未找到后端地址解析调用')
+        self.assertLess(i_win, i_resolve,
+                        '窗口必须在解析后端地址之前创建，否则启动期间无任何可见反馈')
+
+    def test_loading_page_is_local_and_styled(self):
+        """加载页用 data: URI（不依赖网络、不依赖后端），且与纸面配色一致，避免白闪"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        self.assertIn('data:text/html', src)
+        self.assertIn('#eef0ec', src)
+
+    def test_loads_real_url_after_ready(self):
+        """后端就绪后必须把窗口切到真实地址（不是一直停在加载页）"""
+        src = read(os.path.join(ELECTRON, 'main.js'))
+        after = src[src.find('await resolveTargetUrl()'):]
+        self.assertIn('loadURL', after, '后端就绪后未切换到真实界面')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
