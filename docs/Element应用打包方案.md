@@ -118,9 +118,9 @@
 | 运行态 | `runtime.json`（port/pid/url/started_at/data_dir）；**再次双击复用已在跑的实例**（health 通过则只开界面退出，不新起服务） |
 | 数据目录 | `resolve_data_dir()`：`GRADER_DATA_DIR` > `%APPDATA%\物理作业批改` / XDG / `~/Library/Application Support`；测试断言**不在安装目录内** |
 | 日志 | `data/logs/app.log`，超 2MB 轮转为 `.1`；启动失败时把日志末尾 15 行打到控制台 |
-| 无黑窗 | Windows `CREATE_NO_WINDOW` + `launch.vbs` 走 `pythonw`；`ensure_stdio()` 兜住 pythonw 下 `sys.stdout is None` |
+| 无黑窗 | Windows `CREATE_NO_WINDOW` + `launch.vbs`（主入口）/ `launch.cmd`（备用，防杀软拦截脚本宿主）走 `pythonw`；`ensure_stdio()` 兜住 pythonw 下 `sys.stdout is None` |
 | 孤儿进程 | 启动器注入 `GRADER_PARENT_PID`，服务内 watchdog 每 1.5s 检查父进程（Windows 用 `OpenProcess`+`WaitForSingleObject`；**`os.kill(pid,0)` 在 Windows 会真的杀进程，绝对不能用**）；父死则关服务并清理运行态 |
-| 实测 | `pythonw launcher/launch.py` → 8731 `/api/session` 与首页 200；**强杀启动器 → 4s 内服务自退、端口释放**；门禁 112（单测）+ 71（冒烟）+ 11（启动器）+ 106（E2E）全绿 |
+| 实测 | `pythonw launcher/launch.py`（等价于主入口的命令；脚本宿主在本沙箱被策略禁止，包装层需真机双击验证）→ 8731 `/api/session` 与首页 200；**强杀启动器 → 4s 内服务自退、端口释放**；门禁 112（单测）+ 71（冒烟）+ 11（启动器）+ 106（E2E）全绿 |
 
 **测试暴露的一个真问题**：Windows 上 `Popen.terminate()` 是硬杀，启动器的 `finally` 不执行 → `runtime.json` 残留。修法不是放松断言，而是把清理**下沉到服务端 watchdog**（"最后退出的那个清理"），并加 `clear_runtime_if_mine`（pid 不匹配就不删，避免误删新实例的运行态）。
 
