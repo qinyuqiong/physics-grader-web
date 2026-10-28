@@ -28,6 +28,7 @@
 | `views/` | 视图模块（P2-2 从 app.js 拆出，`init(host)` 显式注入依赖）：`absent`（名册与缺交）/ `review`（人工复核与定稿）/ `report`（学情报告与导出）/ `settings`（设置：LLM 凭据与判分参数） |
 | `server/` | 自部署模式 Python 单端口服务（stdlib 零依赖） |
 | `tests/` | `run_all.js`（node 纯逻辑单测）+ `smoke_server.py`（服务端到端冒烟）+ `e2e/`（Playwright 全链路，含 mock LLM 与夹具生成） |
+| `electron/` | Electron 桌面壳（P6-1）：`main.js`（窗口/单实例/生命周期）、`backend.js`（起后端/端口/健康，与 launcher 同契约）、`tray.js`、`menu.js`、`preload.js`（只暴露 notify）、`pack.js`（packager 封装）、`assets/`+`build/`（图标） |
 | `launcher/` | `launch.py`（双击启动器：选端口/探活/运行态/守护）、`launch.vbs`（Windows 无黑窗入口）——打包用，P5-1 |
 | `scripts/` | `ci.sh` / `ci.cmd`（提交前门禁）、`e2e.sh`（一键起 mock + 服务 + 浏览器测试）、`build_package.py`（产出可双击的分发目录 + 包清单 + zip） |
 | `docs/` | 工程文档：`项目架构分析与工作计划.md`、`部署与运维.md`、`技术决策记录.md`（ADR）、`视觉规范.md`、`Element应用打包方案.md`、`Electron桌面化方案.md` |
@@ -83,6 +84,8 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 node tests/run_all.js          # 纯逻辑单测（当前 112 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/设置校验/视图契约/缩略图/脚本图）
 python tests/test_launcher.py  # 启动器（当前 11 项：端口/探活/运行态/复用/端到端启停）
 python tests/test_package.py   # 打包（当前 11 项：完整性/边界/清单 sha256/幂等/体积/zip/便携运行时）
+node tests/electron_contract.js # Electron 契约（当前 15 项：端口/健康/数据目录/env，与 Python 同规格）
+python tests/test_electron.py  # Electron 静态契约（当前 45 项：安全默认/进程/托盘/打包/首屏；无产物时部分跳过）
 python tests/smoke_server.py   # 服务端冒烟（当前 72 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
 node tests/e2e/ui_flow.js      # 浏览器全链路（当前 109 项，需先起服务与 mock，见 tests/e2e/README.md）
 ```
@@ -92,6 +95,7 @@ node tests/e2e/ui_flow.js      # 浏览器全链路（当前 109 项，需先起
 ```bash
 python scripts/build_package.py --zip                      # dist/物理作业批改-<版本>/ + zip + sha256
 python scripts/build_package.py --download-runtime --zip   # 便携包（约 20MB / zip 10MB，离线可用）
+python scripts/build_desktop.py --out dist-electron --zip  # Electron 桌面版（约 330MB / zip 150MB，独立窗口+托盘）
 ```
 产物里双击 `启动.vbs` 即可运行；数据落在 `%APPDATA%\物理作业批改`（设置页可看真实路径）。
 
@@ -111,5 +115,6 @@ python scripts/build_package.py --download-runtime --zip   # 便携包（约 20M
 - P2-2 已完成（tag `v0.8.0`）：工程质量补课——`scripts/ci.sh`（语法+单测+冒烟，`--e2e` 可选）、`scripts/e2e.sh`（一键编排）、E2E 资产入库（`tests/e2e/` 主测试 + mock LLM + 夹具生成，此前写在临时目录被清理两次）、`docs/部署与运维.md` 与 `docs/技术决策记录.md`（10 条 ADR）、`app.js` 1438→993 行（名册/复核/报告拆到 `views/`，`init(host)` 注入依赖）；静态资源改为「扩展名放行 + 敏感目录拒绝」，终结「新增前端目录就 404」。
 - P3-1 已完成（tag `v0.9.0`）：视觉升级——工业实用方向，`styles/app.css` 集中设计令牌 + 组件样式；纸面网格底、单强调色（朱红只用于批改痕）、3px 近方形圆角、等宽读数、报告卡 01–06 序号；8 态齐全（含骨架屏与空态）；E2E 新增 10 项设计断言防止回退；规范见 `docs/视觉规范.md`。
 - P4-1 已完成（tag `v0.10.0`）：设置页——顶栏「设置」入口；可修改 LLM 端点 / API Key / 模型 ID 与判分参数（并发·重试·退避）；凭据存服务端 `data/settings.json`（0600），网页与接口只回显掩码；保存后立即生效，无需重启；设置文件优先于环境变量。
+- P6-1 已完成（tag `v0.11.0`）：Electron 桌面版——独立窗口/托盘/原生菜单/启动加载页，Electron 只做壳、界面仍由 Python 伺服（前端零改动，109 项 E2E 全绿）；包 329.5MB（zip 149.5MB），内置便携 Python，目标机免装；验收见 `docs/Electron验收记录.md`。
 - 原计划（P0–P3）已全部完成。后续可选：真实 Key 跑一个班验证判分准确度、同班多次作业趋势对比、学生名单 Excel 导入。
 - 已知边界：云模式登录/判分需发布后 HTTPS 域名验证（平台 Origin 限制，非缺陷）；判分中页面需保持打开（断点续判兜底）；中文路径上传依赖服务端 `SAFE_PATH_RE` 已放行 Unicode（冒烟有回归用例）；闸门按 3 人抽样，样本数可通过 `runGate({sampleSize})` 调整；缺交名单为姓名文本匹配，重名或改名需在名册页修正；定稿只统计已判学生，未判学生单独提示不计入；学情报告不落库，每次按当前数据实时生成（导出为 UTF-8 BOM CSV，Excel 双击不乱码）。
