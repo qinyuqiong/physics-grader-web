@@ -33,6 +33,9 @@ step "纯逻辑单测（grader/* + 脚本图）"
 step "服务端冒烟（真实 HTTP + SQLite）"
 "$PY" tests/smoke_server.py
 
+step "局域网访问与口令（开关/改口令/哈希存储）"
+"$PY" tests/test_lan.py
+
 step "启动器（端口/探活/运行态/端到端启停）"
 "$PY" tests/test_launcher.py
 

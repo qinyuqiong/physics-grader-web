@@ -60,11 +60,15 @@
       $('#btnLogout').classList.remove('hidden')
       $('#btnRosterNav').classList.remove('hidden')
       $('#btnSettings').classList.remove('hidden')
+      // 登录后拉一次局域网状态（底栏要显示地址/开关状态）
+      if (window.LanView && state.mode !== 'cloud') window.LanView.refresh()
     } else {
       $('#userLabel').classList.add('hidden')
       $('#btnLogout').classList.add('hidden')
       $('#btnRosterNav').classList.add('hidden')
       $('#btnSettings').classList.add('hidden')
+      var lanBar = $('#lanBar')
+      if (lanBar) lanBar.classList.add('hidden')
     }
   }
 
@@ -606,11 +610,14 @@
       applyGrading: function (grading) {
         window.APP_CONFIG = window.GraderSettings.applyGradingConfig(window.APP_CONFIG, grading)
       },
+      // 底部局域网状态条要能跳到设置页（开启开关 / 改口令都在那里）
+      openSettings: function () { window.SettingsView.open() },
     }
     window.AbsentView.init(host).bind()
     window.ReviewView.init(host)
     window.ReportView.init(host).bind()
     window.SettingsView.init(host).bind()
+    window.LanView.init(host).bind()
   }
 
   /* ---------------- 确认弹窗 ---------------- */

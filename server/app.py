@@ -22,10 +22,13 @@ physics-grader-web/server/app.py — 自部署模式单端口服务（纯标准�
   OPENAI_MODEL     模型 ID（缺省 gpt-4o-mini）
   HOST/PORT        监听地址/端口（缺省 0.0.0.0:8731）
 """
+import hashlib
 import http.server
 import json
 import os
 import re
+import secrets
+import socket
 import sqlite3
 import threading
 import time
@@ -40,9 +43,10 @@ FILES_DIR = os.path.join(DATA_DIR, 'files')
 DB_PATH = os.path.join(DATA_DIR, 'app.db')
 SETTINGS_PATH = os.path.join(DATA_DIR, 'settings.json')
 
-HOST = os.environ.get('HOST', '0.0.0.0')
 PORT = int(os.environ.get('PORT', '8731'))
-GRADER_PASSWORD = os.environ.get('GRADER_PASSWORD', 'local-grading')
+# 出厂默认口令：写死在源码里，等于公开。任何对外暴露前必须改掉（见 /api/lan 的 canEnable 判定）
+DEFAULT_PASSWORD = 'local-grading'
+GRADER_PASSWORD = os.environ.get('GRADER_PASSWORD', DEFAULT_PASSWORD)
 OPENAI_BASE = os.environ.get('OPENAI_BASE', 'https://api.openai.com/v1').rstrip('/')
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini')
@@ -170,6 +174,11 @@ def validate_settings_patch(patch):
             errors.append({'field': 'llm.apiKey', 'msg': 'API Key 长度不足（至少 8 位）'})
         elif len(k) > 200:
             errors.append({'field': 'llm.apiKey', 'msg': 'API Key 过长'})
+    lan = p.get('lan') or {}
+    if lan.get('enabled') is True and using_default_password():
+        errors.append({'field': 'lan.enabled',
+                       'msg': '请先设置自己的登录口令再开启局域网访问：'
+                              '默认口令写在源码里，任何拿到安装包的人都能进'})
     for field, lo, hi in (('concurrency', 1, 8), ('maxRetries', 0, 5), ('baseDelayMs', 100, 10000)):
         v = gr.get(field)
         if v is None or v == '':
@@ -190,6 +199,7 @@ def merge_settings(cur, patch):
     nxt = {
         'llm': dict(c.get('llm') or {}),
         'grading': dict(c.get('grading') or {'concurrency': 3, 'maxRetries': 3, 'baseDelayMs': 1000}),
+        'lan': dict(c.get('lan') or {'enabled': False}),
     }
     changed = []
     pl = (patch or {}).get('llm') or {}
@@ -224,12 +234,20 @@ def merge_settings(cur, patch):
         if iv != nxt['grading'].get(f):
             nxt['grading'][f] = iv
             changed.append('grading.' + f)
+    pl = (patch or {}).get('lan') or {}
+    if 'enabled' in pl:
+        want = bool(pl.get('enabled'))
+        if want != bool(nxt['lan'].get('enabled')):
+            nxt['lan']['enabled'] = want
+            changed.append('lan.enabled')
     return nxt, changed
 
 
 def settings_public_view():
     """对外视图：只给掩码，永不回明文 Key"""
     s = load_settings()
+    if not using_default_password():
+        print('[提示] 登录口令已自定义')
     eff = effective_llm()
     gr = s.get('grading') or {}
     return {
@@ -249,6 +267,110 @@ def settings_public_view():
         # 数据在包外：告诉老师"东西存在哪"，备份/迁移才有落点（P5-1 M5）
         'dataDir': DATA_DIR,
         'logFile': os.path.join(DATA_DIR, 'logs', 'app.log'),
+        # 局域网状态随设置一起返回：设置页要同时显示开关与"当前是否需重启"
+        'lan': lan_view(),
+    }
+
+
+# ---------------- 口令（可改，PBKDF2 存储） ----------------
+# 出厂默认口令写在源码里等于公开；一旦允许局域网访问，它就挡不住任何人。
+# 因此改口令后存 PBKDF2 哈希（不存明文），并据此判断"是否仍用默认口令"。
+
+PASSWORD_ITERATIONS = 120000
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_hex(8)
+    dk = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt.encode('utf-8'),
+                             PASSWORD_ITERATIONS)
+    return 'pbkdf2$%s$%s' % (salt, dk.hex())
+
+
+def stored_password_hash():
+    return str((load_settings().get('auth') or {}).get('passwordHash') or '')
+
+
+def verify_password(password):
+    """返回 (是否通过, 是否仍在使用默认口令)。
+    设置文件里有哈希就比哈希；没有则回落到环境变量/默认口令（兼容既有部署）。"""
+    stored = stored_password_hash()
+    if stored:
+        try:
+            algo, salt, want = stored.split('$')
+        except ValueError:
+            return False, False
+        if algo != 'pbkdf2':
+            return False, False
+        got = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'),
+                                  salt.encode('utf-8'), PASSWORD_ITERATIONS)
+        return secrets.compare_digest(got.hex(), want), False
+    ok = secrets.compare_digest(str(password), str(GRADER_PASSWORD))
+    return ok, (GRADER_PASSWORD == DEFAULT_PASSWORD)
+
+
+def using_default_password():
+    """当前生效口令是否仍是出厂默认（决定能否开启局域网访问）"""
+    if stored_password_hash():
+        return False
+    return GRADER_PASSWORD == DEFAULT_PASSWORD
+
+
+# ---------------- 监听地址与局域网 ----------------
+# 默认只听本机。开局域网访问后听 0.0.0.0，改动需重启进程才生效。
+CURRENT_HOST = '127.0.0.1'
+
+
+def resolve_host():
+    """监听地址决策：环境变量显式指定 > 设置里的 lan.enabled > 默认仅本机"""
+    explicit = os.environ.get('HOST')
+    if explicit:
+        return explicit
+    if (load_settings().get('lan') or {}).get('enabled'):
+        return '0.0.0.0'
+    return '127.0.0.1'
+
+
+def lan_ipv4():
+    """主网卡的 IPv4（UDP connect 只查路由表，不发包）。
+    过滤回环与 APIPA（169.254.x.x，未拿到 DHCP 时会出现，扫码打不开）。"""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(0.2)
+        sock.connect(('8.8.8.8', 80))
+        ip = sock.getsockname()[0]
+    except OSError:
+        ip = ''
+    finally:
+        sock.close()
+    if ip and not ip.startswith(('127.', '169.254.')):
+        return ip
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            cand = info[4][0]
+            if not cand.startswith(('127.', '169.254.')):
+                return cand
+    except OSError:
+        pass
+    return ''
+
+
+def lan_view():
+    """局域网访问状态：地址、开关、能否开启、是否需重启"""
+    st = load_settings()
+    enabled = bool((st.get('lan') or {}).get('enabled'))
+    ip = lan_ipv4()
+    listening_all = (CURRENT_HOST == '0.0.0.0')
+    need_restart = (enabled != listening_all)
+    return {
+        'enabled': enabled,
+        'ip': ip,
+        'port': PORT,
+        'url': ('http://%s:%d/' % (ip, PORT)) if (enabled and ip) else '',
+        'listening': CURRENT_HOST,
+        'needRestart': need_restart,
+        'canEnable': not using_default_password(),
+        'reason': '' if not using_default_password() else
+                  '当前仍是出厂默认口令，任何拿到安装包的人都知道；请先设置自己的登录口令',
     }
 
 
@@ -475,6 +597,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == '/api/session':
             self._login()
+        elif path == '/api/auth/password':
+            if not self._require_session():
+                return
+            self._change_password()
         elif path == '/api/files':
             if not self._require_session():
                 return
@@ -547,6 +673,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send_json({'models': models})
         if path == '/api/settings':
             return self._send_json(settings_public_view())
+        if path == '/api/lan':
+            if not self._require_session():
+                return
+            return self._send_json(lan_view())
         m = re.match(r'^/api/db/tasks/([^/]+)$', path)
         if m:
             return self._get_task(urllib.parse.unquote(m.group(1)))
@@ -582,7 +712,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # ---- 会话 ----
     def _login(self):
         body = self._json_body() or {}
-        if body.get('password') != GRADER_PASSWORD:
+        ok, was_default = verify_password(body.get('password'))
+        if not ok:
             return self._send_json({'error': '口令错误'}, 401)
         token = uuid.uuid4().hex
         with _sessions_lock:
@@ -767,6 +898,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             f.write(content)
         self._send_json({'path': rel, 'bytes': len(content)}, 201)
 
+    def _change_password(self):
+        """修改登录口令。旧口令必须是当前生效口令；新口令长度 >= 8。
+        成功后写 PBKDF2 哈希，不存明文。"""
+        body = self._json_body() or {}
+        old = body.get('oldPassword') or ''
+        new = body.get('newPassword') or ''
+        ok, _ = verify_password(old)
+        if not ok:
+            return self._send_json({'error': '当前口令不正确'}, 401)
+        if len(str(new)) < 8:
+            return self._send_json({'error': '新口令至少 8 位'}, 400)
+        if str(new) == DEFAULT_PASSWORD:
+            return self._send_json({'error': '不能使用出厂默认口令'}, 400)
+        cur = load_settings()
+        nxt = dict(cur)
+        auth = dict(cur.get('auth') or {})
+        auth['passwordHash'] = hash_password(str(new))
+        nxt['auth'] = auth
+        save_settings(nxt)
+        return self._send_json({'ok': True, 'lan': lan_view()})
+
     def _save_settings(self):
         """保存设置：校验 → 部分合并 → 原子写 → 返回对外视图（只含掩码）"""
         patch = self._json_body() or {}
@@ -843,7 +995,9 @@ def main():
         print('[提示] 未配置 API Key：上传/任务可用，AI 判分不可用（可在网页「设置」页填写）')
     print('[提示] LLM 端点: %s  模型: %s  （设置文件: %s）' % (
         eff['base'], eff['model'], SETTINGS_PATH if os.path.exists(SETTINGS_PATH) else '未创建'))
-    httpd = http.server.ThreadingHTTPServer((HOST, PORT), Handler)
+    global CURRENT_HOST
+    CURRENT_HOST = resolve_host()
+    httpd = http.server.ThreadingHTTPServer((CURRENT_HOST, PORT), Handler)
     if PARENT_PID:
         start_parent_watchdog(httpd, PARENT_PID)
     httpd.serve_forever()

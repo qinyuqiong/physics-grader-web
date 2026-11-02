@@ -23,7 +23,7 @@
 | `config/publicConfig.js` | 云模式真值（endpoint/publishableKey 等，已 ignore；模板见 `publicConfig.example.js`） |
 | `adapters/` | `index.js` 惰性入口 + `cloud.js`（SDK 直连）+ `local.js`（fetch 本地服务） |
 | `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径+含缺交汇总）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判，每生完成即落库）/ `grading`（判分引擎）/ `gating`（答案匹配闸门）/ `progress`（进度落库与刷新恢复）/ `roster`（名册解析与缺交候选）/ `review`（人工复核与定稿，P1-5）/ `report`（学情报告与导出：概览/逐题错误率/薄弱学生/文本·CSV，P2-1）/ `settings`（设置校验·合并·掩码，P4-1） |
-| `ui/` | 界面纯函数：`thumb.js`（缩略图旋转/宽高比补偿，可单测） |
+| `ui/` | 界面纯函数：`thumb.js`（缩略图旋转/宽高比补偿）、`qr.js`（二维码 SVG，自绘可单测）、`clipboard.js`（复制，含被拒后降级）、`qrcode-generator.js`（vendored MIT 库，离线可用） |
 | `styles/` | `app.css`：设计令牌（颜色/字阶/间距/圆角/动效）+ 组件样式（工业实用方向，详见 `docs/视觉规范.md`） |
 | `views/` | 视图模块（P2-2 从 app.js 拆出，`init(host)` 显式注入依赖）：`absent`（名册与缺交）/ `review`（人工复核与定稿）/ `report`（学情报告与导出）/ `settings`（设置：LLM 凭据与判分参数） |
 | `server/` | 自部署模式 Python 单端口服务（stdlib 零依赖） |
@@ -81,11 +81,12 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 ./scripts/ci.sh --e2e          # 追加真实浏览器全链路（需 playwright + chromium，约 60s）
 ./scripts/e2e.sh               # 单独跑 E2E：自动起 mock LLM + 真实服务 + 夹具，跑完清理
 
-node tests/run_all.js          # 纯逻辑单测（当前 112 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/设置校验/视图契约/缩略图/脚本图）
+node tests/run_all.js          # 纯逻辑单测（当前 112 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/设置校验/二维码/剪贴板/视图契约/缩略图/脚本图）
 python tests/test_launcher.py  # 启动器（当前 11 项：端口/探活/运行态/复用/端到端启停）
 python tests/test_package.py   # 打包（当前 11 项：完整性/边界/清单 sha256/幂等/体积/zip/便携运行时）
 node tests/electron_contract.js # Electron 契约（当前 15 项：端口/健康/数据目录/env，与 Python 同规格）
 python tests/test_electron.py  # Electron 静态契约（当前 45 项：安全默认/进程/托盘/打包/首屏；无产物时部分跳过）
+python tests/test_lan.py      # 局域网访问与口令（当前 8 项：开关/改口令/哈希存储/默认口令拦截）
 python tests/smoke_server.py   # 服务端冒烟（当前 72 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
 node tests/e2e/ui_flow.js      # 浏览器全链路（当前 109 项，需先起服务与 mock，见 tests/e2e/README.md）
 ```
@@ -116,5 +117,6 @@ python scripts/build_desktop.py --out dist-electron --zip  # Electron 桌面版�
 - P3-1 已完成（tag `v0.9.0`）：视觉升级——工业实用方向，`styles/app.css` 集中设计令牌 + 组件样式；纸面网格底、单强调色（朱红只用于批改痕）、3px 近方形圆角、等宽读数、报告卡 01–06 序号；8 态齐全（含骨架屏与空态）；E2E 新增 10 项设计断言防止回退；规范见 `docs/视觉规范.md`。
 - P4-1 已完成（tag `v0.10.0`）：设置页——顶栏「设置」入口；可修改 LLM 端点 / API Key / 模型 ID 与判分参数（并发·重试·退避）；凭据存服务端 `data/settings.json`（0600），网页与接口只回显掩码；保存后立即生效，无需重启；设置文件优先于环境变量。
 - P6-1 已完成（tag `v0.11.0`）：Electron 桌面版——独立窗口/托盘/原生菜单/启动加载页，Electron 只做壳、界面仍由 Python 伺服（前端零改动，109 项 E2E 全绿）；包 329.5MB（zip 149.5MB），内置便携 Python，目标机免装；验收见 `docs/Electron验收记录.md`。
+- P7-1 已完成（tag `v0.12.0`）：页面底部显示局域网访问地址，支持一键复制与二维码扫码打开；局域网访问默认关闭，开启前必须先自定义登录口令（出厂默认口令写在源码里等于公开），改监听地址需重启应用生效。
 - 原计划（P0–P3）已全部完成。后续可选：真实 Key 跑一个班验证判分准确度、同班多次作业趋势对比、学生名单 Excel 导入。
 - 已知边界：云模式登录/判分需发布后 HTTPS 域名验证（平台 Origin 限制，非缺陷）；判分中页面需保持打开（断点续判兜底）；中文路径上传依赖服务端 `SAFE_PATH_RE` 已放行 Unicode（冒烟有回归用例）；闸门按 3 人抽样，样本数可通过 `runGate({sampleSize})` 调整；缺交名单为姓名文本匹配，重名或改名需在名册页修正；定稿只统计已判学生，未判学生单独提示不计入；学情报告不落库，每次按当前数据实时生成（导出为 UTF-8 BOM CSV，Excel 双击不乱码）。

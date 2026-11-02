@@ -145,9 +145,10 @@ function resolveDataDir(env) {
 
 /** 注入给后端的运行参数（与 launcher.build_env 的键完全一致） */
 function buildEnv(baseEnv, port, dataDir, parentPid) {
+  // 不注入 HOST：监听地址由服务端读设置决定（局域网开关）。
+  // 外部显式设置的 HOST 会经 baseEnv 继承，仍可覆盖。
   return Object.assign({}, baseEnv, {
     PORT: String(port),
-    HOST: HOST,
     GRADER_DATA_DIR: dataDir,
     PYTHONIOENCODING: 'utf-8',
     PYTHONUNBUFFERED: '1',

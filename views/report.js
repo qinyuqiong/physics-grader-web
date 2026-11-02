@@ -52,20 +52,11 @@
     setTimeout(function () { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a) }, 0)
   }
 
+  /** 复制到剪贴板：统一走 ui/clipboard.js（含"被拒后降级"处理） */
   function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text)
-    return new Promise(function (resolve, reject) {
-      const ta = document.createElement('textarea')
-      ta.value = text
-      ta.style.position = 'fixed'
-      ta.style.opacity = '0'
-      document.body.appendChild(ta)
-      ta.select()
-      let ok = false
-      try { ok = document.execCommand('copy') } catch (e) { ok = false }
-      document.body.removeChild(ta)
-      ok ? resolve() : reject(new Error('浏览器不允许剪贴板写入'))
-    })
+    const clip = (typeof window !== 'undefined' && window.GraderClipboard) || null
+    if (!clip) return Promise.reject(new Error('剪贴板模块未加载'))
+    return clip.copyText(text)
   }
 
   function render(task, students) {

@@ -89,6 +89,39 @@
       '<p class="muted" style="margin-top:8px">并发越高判分越快，但上游限流概率上升；重试与退避用于应对网络抖动。</p>' +
       '</div>'
 
+    // 局域网访问（仅自部署）：默认关闭；开启前必须已自定义口令
+    if (!cloud) {
+      const lan = view.lan || {}
+      const canEnable = lan.canEnable !== false
+      html += '<div class="card"><h4>局域网访问</h4>' +
+        '<label class="chk" style="margin-top:8px">' +
+        '<input type="checkbox" id="setLanEnabled"' + (lan.enabled ? ' checked' : '') +
+        (canEnable ? '' : ' disabled') + '> ' +
+        '允许同一 Wi‑Fi 下的手机或其他电脑访问</label>' +
+        '<p class="muted" style="margin-top:6px">' +
+        (canEnable
+          ? '开启后页面底部会显示可复制的地址与二维码。修改监听地址需重启应用才生效（会要求重新登录）。'
+          : h.escapeHtml(lan.reason || '需先设置登录口令')) +
+        '</p>' +
+        (lan.needRestart
+          ? '<p class="muted" style="margin-top:4px;color:var(--warn)">已修改，重启应用后生效。</p>'
+          : '') +
+        '</div>'
+
+      // 登录口令：改完立即生效，存 PBKDF2 哈希不存明文
+      html += '<div class="card"><h4>登录口令</h4>' +
+        '<p class="muted" style="margin-top:6px">出厂默认口令写在安装包里，等于公开；' +
+        '对外开放前必须改成自己的。修改后立即生效，当前登录不会掉线。</p>' +
+        '<label>当前口令</label>' +
+        '<input type="password" id="setOldPwd" autocomplete="current-password">' +
+        '<label>新口令（至少 8 位）</label>' +
+        '<input type="password" id="setNewPwd" autocomplete="new-password">' +
+        '<div class="row" style="margin-top:10px">' +
+        '<button class="btn btn-sm" id="btnChangePwd" type="button">修改口令</button>' +
+        '<span class="muted" id="pwdHint"></span></div>' +
+        '</div>'
+    }
+
     // 数据与备份：数据在安装目录之外，老师必须知道"东西在哪"才谈得上备份
     html += '<div class="card"><h4>数据与备份</h4>' +
       '<label style="margin-top:10px">数据目录</label>' +
@@ -186,23 +219,76 @@
     if (!text) return
     const done = function () { h.toast('数据目录路径已复制') }
     const fail = function (e) { h.toast('复制失败：' + (e && e.message ? e.message : e)) }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done).catch(fail)
+    const clip = window.GraderClipboard
+    if (!clip) { fail(new Error('剪贴板模块未加载')); return }
+    clip.copyText(text).then(done).catch(fail)
+  }
+
+  /** 修改登录口令：失败时保留输入，成功则刷新整页（canEnable 可能随之变化） */
+  function changePassword() {
+    const h = need()
+    const oldEl = h.$('#setOldPwd')
+    const newEl = h.$('#setNewPwd')
+    const hint = h.$('#pwdHint')
+    const oldPwd = oldEl ? oldEl.value : ''
+    const newPwd = newEl ? newEl.value : ''
+    if (!oldPwd || !newPwd) {
+      if (hint) hint.textContent = '请填写当前口令与新口令'
       return
     }
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.select()
-    try {
-      document.execCommand('copy') ? done() : fail(new Error('浏览器不允许剪贴板写入'))
-    } catch (e) { fail(e) } finally { document.body.removeChild(ta) }
+    fetch('/api/auth/password', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ oldPassword: oldPwd, newPassword: newPwd }),
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return {} }).then(function (j) {
+          return { status: r.status, body: j }
+        })
+      })
+      .then(function (res) {
+        if (res.status !== 200) {
+          const msg = (res.body && res.body.error) || ('请求失败 (' + res.status + ')')
+          if (hint) hint.textContent = msg
+          h.toast('修改失败：' + msg)
+          return
+        }
+        h.toast('口令已修改')
+        if (oldEl) oldEl.value = ''
+        if (newEl) newEl.value = ''
+        if (hint) hint.textContent = '已生效'
+        if (window.LanView) window.LanView.refresh()
+        open()
+      })
+      .catch(function (e) { h.toast('修改失败：' + (e && e.message ? e.message : e)) })
+  }
+
+  /** 保存局域网开关（与「保存设置」分开：它只影响一项，且需要重启才生效） */
+  function saveLan(enabled) {
+    const h = need()
+    const adapter = h.configAdapter()
+    adapter.save({ lan: { enabled: !!enabled } })
+      .then(function () {
+        h.toast(enabled ? '已开启，重启应用后生效' : '已关闭局域网访问')
+        // 底部状态条要立刻反映新状态，否则用户返回列表仍看到「仅本机可访问」
+        if (window.LanView) window.LanView.refresh()
+        open()
+      })
+      .catch(function (e) {
+        h.toast('保存失败：' + (e && e.message ? e.message : e))
+        open()
+      })
   }
 
   function bindForm() {
     const h = need()
+    const pwdBtn = h.$('#btnChangePwd')
+    if (pwdBtn) pwdBtn.onclick = changePassword
+    const lanChk = h.$('#setLanEnabled')
+    if (lanChk) {
+      lanChk.onchange = function () { saveLan(lanChk.checked) }
+    }
     const copyBtn = h.$('#btnCopyDataDir')
     if (copyBtn) copyBtn.onclick = copyPath
     const saveBtn = h.$('#btnSaveSettings')

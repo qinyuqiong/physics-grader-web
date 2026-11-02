@@ -188,6 +188,28 @@
   </section>
 </main>
 
+<!-- 局域网访问状态条（P7-1）：默认仅本机，开启后给出可扫的地址 -->
+<footer id="lanBar" class="lanbar hidden">
+  <span class="lan-dot" aria-hidden="true"></span>
+  <span id="lanText" class="lan-addr"></span>
+  <button id="btnCopyLan" class="btn btn-sm hidden" type="button">复制地址</button>
+  <button id="btnQrLan" class="btn btn-sm hidden" type="button">二维码</button>
+  <button id="btnOpenLanSettings" class="btn btn-sm hidden" type="button">开启局域网访问</button>
+</footer>
+
+<!-- 二维码面板 -->
+<div id="qrModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="qrTitle">
+  <div class="modal-card qr-card">
+    <h3 id="qrTitle">手机扫码打开</h3>
+    <div id="qrBox" class="qr-box"></div>
+    <p id="qrUrl" class="mono muted qr-url"></p>
+    <p class="muted qr-tip">手机与电脑需连同一个 Wi‑Fi；首次打开要输入登录口令。</p>
+    <div class="row">
+      <button id="btnCloseQr" class="btn btn-sm" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 <div id="modal" class="hidden"><div class="box"><h3 id="modalTitle"></h3><div id="modalBody"></div>
   <div class="actions"><button class="btn" id="modalCancel">取消</button><button class="btn btn-primary" id="modalOk">确认</button></div></div></div>
@@ -216,11 +238,15 @@ if (window.APP_CONFIG.mode === 'cloud') {
 <script src="grader/report.js"></script>
 <script src="grader/settings.js"></script>
 <script src="ui/thumb.js"></script>
+<script src="ui/qrcode-generator.js"></script>
+<script src="ui/qr.js"></script>
+<script src="ui/clipboard.js"></script>
 <!-- 视图模块（P2-2 从 app.js 拆出，依赖由 app.js 注入） -->
 <script src="views/absent.js"></script>
 <script src="views/review.js"></script>
 <script src="views/report.js"></script>
 <script src="views/settings.js"></script>
+<script src="views/lan.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

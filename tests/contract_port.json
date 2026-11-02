@@ -1,5 +1,5 @@
 {
-  "_comment": "端口与健康判定的唯一规格来源。Python(launcher/launch.py) 与 JS(electron/backend.js) 各自跑同一份期望值；任一侧语义漂移即测试失败。",
+  "_comment": "端口与健康判定的唯一规格来源。Python(launcher/launch.py) 与 JS(electron/backend.js) 各自跑同一份期望值；任一侧语义漂移即测试失败。 注：不注入 HOST——监听地址由服务端按局域网设置决定。",
   "host": "127.0.0.1",
   "healthPath": "/api/session",
   "port": {
@@ -15,14 +15,12 @@
   },
   "envKeys": [
     "PORT",
-    "HOST",
     "GRADER_DATA_DIR",
     "PYTHONIOENCODING",
     "PYTHONUNBUFFERED",
     "GRADER_PARENT_PID"
   ],
   "fixedEnv": {
-    "HOST": "127.0.0.1",
     "PYTHONIOENCODING": "utf-8",
     "PYTHONUNBUFFERED": "1"
   },

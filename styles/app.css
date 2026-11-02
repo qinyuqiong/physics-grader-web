@@ -293,7 +293,7 @@ label{display:block;font-size:var(--fs-sm);font-weight:700;color:var(--ink-2);ma
 /* ---------------- 打印：只留正文 ---------------- */
 @media print{
   body{background:#fff;background-image:none}
-  header,.btn,#toast,#modal{display:none!important}
+  header,.btn,#toast,#modal,#qrModal,.lanbar{display:none!important}
   main{max-width:none;padding:0}
   .card{break-inside:avoid;box-shadow:none;margin:8px 0;border-top-width:2px}
   .statgrid{gap:6px}
@@ -330,3 +330,36 @@ label{display:block;font-size:var(--fs-sm);font-weight:700;color:var(--ink-2);ma
   .thumb img{transition:none}
   .sk{animation:none;background:var(--surface-2)}
 }
+
+/* ---------------- 局域网状态条与二维码（P7-1） ---------------- */
+.lanbar{
+  position:fixed;left:0;right:0;bottom:0;z-index:40;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px var(--s4);min-height:44px;
+  background:var(--paper);border-top:1px solid var(--line);
+  font-size:var(--fs-xs);
+}
+body{padding-bottom:58px}
+.lan-dot{width:6px;height:6px;border-radius:50%;background:var(--ink-3);flex:none}
+.lan-dot.on{background:var(--ok)}
+.lan-addr{
+  font-family:var(--font-mono);font-variant-numeric:tabular-nums;
+  color:var(--ink-2);letter-spacing:0;word-break:break-all;
+}
+.lanbar .btn-sm{min-height:28px;padding:4px 10px;font-size:var(--fs-xs)}
+
+#qrModal{
+  position:fixed;inset:0;z-index:60;
+  display:flex;align-items:center;justify-content:center;
+  background:rgba(20,24,27,.44);padding:var(--s4);
+}
+#qrModal .qr-card{
+  background:var(--surface);max-width:340px;width:100%;
+  border-radius:var(--r);border-top:3px solid var(--ink);
+  padding:var(--s5);text-align:center;
+}
+#qrModal h3{font-size:var(--fs-lg);font-weight:800;letter-spacing:-.01em;margin-bottom:var(--s3)}
+.qr-box{display:flex;justify-content:center;padding:6px 0}
+.qr-box svg{width:220px;height:220px;border:1px solid var(--line);border-radius:2px}
+.qr-url{word-break:break-all;margin:2px 0 8px;font-size:var(--fs-xs)}
+.qr-tip{font-size:var(--fs-xs);line-height:1.6;margin:0 0 12px}
