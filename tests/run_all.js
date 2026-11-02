@@ -240,6 +240,53 @@ async function runAsyncTests() {
   const tests = []
   const atest = (name, fn) => tests.push({ name, fn })
 
+  const clipMod = require(path.join(ROOT, 'ui', 'clipboard.js'))
+
+  function fakeDoc(execOk) {
+    return {
+      body: { appendChild: function () {}, removeChild: function () {} },
+      createElement: function () { return { style: {}, setAttribute: function () {}, select: function () {} } },
+      execCommand: function () { return execOk },
+    }
+  }
+
+  atest('clipboard：async API 成功时不触发降级', async () => {
+    let legacyUsed = false
+    const env = {
+      navigator: { clipboard: { writeText: () => Promise.resolve() } },
+      document: {
+        body: {}, execCommand: () => true,
+        createElement: () => { legacyUsed = true; return {} },
+      },
+    }
+    await clipMod.copyText('abc', env)
+    assert.strictEqual(legacyUsed, false, '不应走降级路径')
+  })
+
+  atest('clipboard：被拒时无条件降级到 execCommand（原实现的缺陷）', async () => {
+    const env = {
+      navigator: { clipboard: { writeText: () => Promise.reject(new Error('Write permission denied')) } },
+      document: fakeDoc(true),
+    }
+    await clipMod.copyText('http://192.168.1.3:8731/', env)
+  })
+
+  atest('clipboard：两者都失败才报错，且错误可读', async () => {
+    const env = {
+      navigator: { clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+      document: fakeDoc(false),
+    }
+    await assert.rejects(() => clipMod.copyText('abc', env), /不允许剪贴板写入/)
+  })
+
+  atest('clipboard：没有 async API 时直接走 execCommand', async () => {
+    await clipMod.copyText('abc', { navigator: {}, document: fakeDoc(true) })
+  })
+
+  atest('clipboard：没有 document 时给出可读错误而非崩溃', async () => {
+    await assert.rejects(() => clipMod.copyText('abc', { navigator: {} }), /不支持剪贴板写入/)
+  })
+
   atest('并发池限制并发上限且全部完成', async () => {
     const pool = worker.createPool(2)
     let running = 0, maxRunning = 0
@@ -464,7 +511,9 @@ const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
   'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js', 'grader/settings.js',
-  'ui/thumb.js', 'views/absent.js', 'views/review.js', 'views/report.js', 'config.js', 'app.js']
+  'ui/thumb.js', 'ui/qrcode-generator.js', 'ui/qr.js', 'ui/clipboard.js',
+  'views/absent.js', 'views/review.js', 'views/report.js', 'views/settings.js', 'views/lan.js',
+  'config.js', 'app.js']
 
 test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
   const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
@@ -491,6 +540,59 @@ test('每个 window 全局的定义文件都被 index.html 加载', () => {
   }
   const missing = Object.keys(defs).filter((name) => !htmlScripts.includes(defs[name]))
   assert.deepStrictEqual(missing.map((n) => n + '@' + defs[n]), [])
+})
+
+/* ================= ui/qr.js（二维码 SVG） ================= */
+section('ui/qr.js（二维码）')
+const qrMod = require(path.join(ROOT, 'ui', 'qr.js'))
+
+const URL_SAMPLE = 'http://192.168.1.3:8731/'
+
+test('toSvg 产出以 <svg 开头的合法结构', () => {
+  const svg = qrMod.toSvg(URL_SAMPLE)
+  assert.ok(svg.indexOf('<svg ') === 0, '开头不是 <svg')
+  assert.ok(svg.indexOf('xmlns="http://www.w3.org/2000/svg"') > -1, '缺少 xmlns')
+  assert.ok(svg.trim().endsWith('</svg>'), '结尾不是 </svg>')
+})
+
+test('静区默认 4 模块（扫码必需，viewBox = 模块数 + 8）', () => {
+  const count = qrMod.moduleCount(URL_SAMPLE)
+  const svg = qrMod.toSvg(URL_SAMPLE)
+  assert.ok(svg.indexOf('viewBox="0 0 ' + (count + 8) + ' ' + (count + 8) + '"') > -1,
+    'viewBox 与静区不符：count=' + count)
+})
+
+test('固定白底黑块（深色主题下反色会扫不出来）', () => {
+  const svg = qrMod.toSvg(URL_SAMPLE)
+  assert.ok(svg.indexOf('fill="#ffffff"') > -1, '缺少白底')
+  assert.ok(svg.indexOf('fill="#000000"') > -1, '缺少黑色模块')
+})
+
+test('相同内容两次生成完全一致（无随机性）', () => {
+  assert.strictEqual(qrMod.toSvg(URL_SAMPLE), qrMod.toSvg(URL_SAMPLE))
+})
+
+test('不同地址生成不同图形', () => {
+  const a = qrMod.toSvg('http://192.168.1.3:8731/')
+  const b = qrMod.toSvg('http://192.168.1.4:8731/')
+  assert.notStrictEqual(a, b)
+})
+
+test('内容变长时模块数不减（自动升版本）', () => {
+  const short = qrMod.moduleCount('a')
+  const long = qrMod.moduleCount('a'.repeat(120))
+  assert.ok(long > short, '长内容应升到更高版本：' + short + ' -> ' + long)
+})
+
+test('空内容明确抛错，不产出空白二维码', () => {
+  assert.throws(() => qrMod.toSvg(''), /内容为空/)
+  assert.throws(() => qrMod.toSvg(null), /内容为空/)
+})
+
+test('尺寸可指定（只影响 width/height，不影响 viewBox）', () => {
+  const svg = qrMod.toSvg(URL_SAMPLE, { size: 96 })
+  assert.ok(svg.indexOf('width="96"') > -1)
+  assert.ok(svg.indexOf('height="96"') > -1)
 })
 
 /* ================= 8. ui/thumb.js（缩略图旋转辅助） ================= */

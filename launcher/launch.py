@@ -199,7 +199,8 @@ def instance_ready(info, wait_seconds=8.0):
 def build_env(base_env, port, data_dir):
     env = dict(base_env or {})
     env['PORT'] = str(port)
-    env['HOST'] = HOST
+    # 不在这里固定 HOST：监听地址由服务端读设置决定（局域网开关）。
+    # 外部若显式设置了 HOST，会经 dict(base_env) 继承下来，见下方说明。
     env['GRADER_DATA_DIR'] = data_dir
     env['PYTHONIOENCODING'] = 'utf-8'
     env['PYTHONUNBUFFERED'] = '1'

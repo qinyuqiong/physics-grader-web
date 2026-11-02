@@ -152,7 +152,8 @@ class EnvTest(Base):
         base = {'EXISTING': 'keep-me'}
         env = self.L.build_env(base, 8811, self.tmp)
         self.assertEqual(env['PORT'], '8811')
-        self.assertEqual(env['HOST'], '127.0.0.1')
+        # HOST 不再由启动器注入：监听地址交给服务端按设置决定
+        self.assertNotIn('HOST', env, '启动器不应固定 HOST，否则局域网开关永不生效')
         self.assertEqual(env['GRADER_DATA_DIR'], self.tmp)
         self.assertEqual(env['EXISTING'], 'keep-me')
         self.assertEqual(env['PYTHONIOENCODING'], 'utf-8')
