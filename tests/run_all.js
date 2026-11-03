@@ -592,6 +592,20 @@ test('头部按钮整组换行（否则「退出登录」单独占一行）', ()
   has(CSS_ONE, '.header-actions{flex:1 1 100%', '窄屏下按钮组未整行换行')
 })
 
+test('局域网开关不因未改口令而 disabled（要可点击并指路）', () => {
+  const src = fsMod.readFileSync(path.join(ROOT, 'views', 'settings.js'), 'utf8')
+  const i = src.indexOf('id="setLanEnabled"')
+  assert.ok(i > -1, '未找到局域网开关的渲染代码')
+  const seg = src.slice(i, i + 420)
+  assert.ok(seg.indexOf('disabled') === -1,
+    '开关仍带 disabled：灰掉的控件让用户只看到"点不动"，不知道该去改口令')
+  assert.ok(seg.indexOf('data-blocked') > -1, '缺少拦截标记 data-blocked')
+  assert.ok(src.indexOf('btnGoSetPwd') > -1, '缺少「先去设置登录口令」入口')
+  assert.ok(src.indexOf('goSetPassword') > -1, '缺少跳转口令卡的处理函数')
+  assert.ok(/lanChk\.checked\s*=\s*false/.test(src),
+    '拦截时未复位勾选，界面会停在"已勾选但没生效"的错觉')
+})
+
 test('窄屏断点覆盖 iPad 竖屏（768px）', () => {
   has(CSS_ONE, 'max-width:820px', '断点仍是 720px，768 平板会走桌面布局')
 })

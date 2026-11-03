@@ -81,14 +81,14 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 ./scripts/ci.sh --e2e          # 追加真实浏览器全链路（需 playwright + chromium，约 60s）
 ./scripts/e2e.sh               # 单独跑 E2E：自动起 mock LLM + 真实服务 + 夹具，跑完清理
 
-node tests/run_all.js          # 纯逻辑单测（当前 112 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/设置校验/二维码/剪贴板/视图契约/缩略图/脚本图）
+node tests/run_all.js          # 纯逻辑单测（当前 133 项：统计口径/校验/并发池/重试/续判/判分引擎/闸门/进度/名册缺交/复核定稿/学情报告/设置校验/二维码/剪贴板/视图契约/缩略图/脚本图）
 python tests/test_launcher.py  # 启动器（当前 11 项：端口/探活/运行态/复用/端到端启停）
 python tests/test_package.py   # 打包（当前 11 项：完整性/边界/清单 sha256/幂等/体积/zip/便携运行时）
 node tests/electron_contract.js # Electron 契约（当前 15 项：端口/健康/数据目录/env，与 Python 同规格）
 python tests/test_electron.py  # Electron 静态契约（当前 45 项：安全默认/进程/托盘/打包/首屏；无产物时部分跳过）
 python tests/test_lan.py      # 局域网访问与口令（当前 9 项：开关/改口令/哈希存储/默认口令拦截/口令状态回显规则）
 python tests/smoke_server.py   # 服务端冒烟（当前 79 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
-node tests/e2e/ui_flow.js      # 浏览器全链路（当前 112 项，需先起服务与 mock，见 tests/e2e/README.md）
+node tests/e2e/ui_flow.js      # 浏览器全链路（当前 115 项，需先起服务与 mock，见 tests/e2e/README.md）
 ```
 
 **打一个可双击的分发包**（路线 C；加 `--download-runtime` 则目标机无需装 Python）：
