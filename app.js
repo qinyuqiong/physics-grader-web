@@ -518,10 +518,16 @@
         return
       }
       $('#taskRows').innerHTML = tasks.map(function (t) {
-        return '<tr><td>' + escapeHtml(t.task_id) + '</td><td>' + escapeHtml(t.class_name) + '</td><td>第 ' + (t.hw_count || '-') + ' 次</td>' +
-          '<td>' + (t.student_count || 0) + '</td><td>' + statusCellHtml(t) + '</td>' +
-          '<td class="mono">' + escapeHtml(t.created_at || '') + '</td>' +
-          '<td><button class="btn btn-sm" data-open="' + escapeHtml(t.task_id) + '">详情</button></td></tr>'
+        // data-label 供窄屏卡片模式显示字段名（桌面表格模式不显示）
+        return '<tr>' +
+          '<td data-label="任务" class="cell-task">' + escapeHtml(t.task_id) + '</td>' +
+          '<td data-label="班级">' + escapeHtml(t.class_name) + '</td>' +
+          '<td data-label="次数">第 ' + (t.hw_count || '-') + ' 次</td>' +
+          '<td data-label="学生数">' + (t.student_count || 0) + ' 人</td>' +
+          '<td data-label="状态">' + statusCellHtml(t) + '</td>' +
+          '<td data-label="创建时间" class="mono">' + escapeHtml(t.created_at || '') + '</td>' +
+          '<td data-label="" class="cell-action"><button class="btn btn-sm" data-open="' +
+          escapeHtml(t.task_id) + '">详情</button></td></tr>'
       }).join('')
       $$('#taskRows [data-open]').forEach(function (b) {
         b.onclick = function () { openTask(b.getAttribute('data-open')) }

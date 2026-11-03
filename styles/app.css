@@ -363,3 +363,75 @@ body{padding-bottom:58px}
 .qr-box svg{width:220px;height:220px;border:1px solid var(--line);border-radius:2px}
 .qr-url{word-break:break-all;margin:2px 0 8px;font-size:var(--fs-xs)}
 .qr-tip{font-size:var(--fs-xs);line-height:1.6;margin:0 0 12px}
+
+/* ---------------- 移动端适配（≤820px，覆盖 iPad 竖屏 768） ----------------
+   手机是真实入口（扫码打开），不是缩小版桌面：
+   · 7 列表格在 375px 下每列约 50px，会把每个字拆成一行 → 改卡片列表
+   · 头部按钮被弹性压缩后文字竖排 → 改两行布局 + nowrap
+   · 输入框字号 <16px 时 iOS Safari 聚焦会自动放大整页 → 提到 16px
+*/
+.header-actions{display:flex;align-items:center;gap:var(--s2);flex:none}
+
+@media (max-width:820px){
+  header{flex-wrap:wrap;row-gap:8px;padding:10px var(--s3)}
+  /* 按钮整组换到第二行，而不是让「退出登录」单独占一行 */
+  .header-actions{flex:1 1 100%;justify-content:space-between;gap:8px}
+  .header-actions .btn{flex:1 1 0}
+  header h1{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  header .sp{display:none}
+  header .btn-sm{min-height:44px;padding:8px 14px;white-space:nowrap}
+
+  #view-tasks{overflow-x:visible}
+  #view-tasks .tb thead{display:none}
+  #view-tasks .tb,
+  #view-tasks .tb tbody,
+  #view-tasks .tb tr,
+  #view-tasks .tb td{display:block;width:auto;border:none}
+  #view-tasks .tb tr{
+    background:var(--surface);border:var(--line-hair);border-radius:var(--r);
+    padding:12px;margin:0 0 10px;
+    transition:border-color var(--dur-fast) ease-out,background var(--dur-fast) ease-out;
+  }
+  /* 卡片模式下 hover 作用于整张卡，而不是只有字段区变色 */
+  #view-tasks .tb tbody tr:hover td{background:transparent}
+  #view-tasks .tb tbody tr:hover{border-color:var(--line-2);background:var(--surface-2)}
+  #view-tasks .tb td{
+    padding:2px 0;display:flex;gap:10px;align-items:baseline;word-break:break-word;
+  }
+  #view-tasks .tb td::before{
+    content:attr(data-label);flex:0 0 56px;
+    color:var(--ink-3);font-size:var(--fs-xs);
+    font-family:var(--font-mono);letter-spacing:.04em;
+  }
+  #view-tasks .tb td.cell-task{
+    font-weight:700;font-size:var(--fs-md);
+    padding-bottom:8px;margin-bottom:6px;border-bottom:var(--line-hair);
+  }
+  #view-tasks .tb td.cell-task::before{display:none}
+  #view-tasks .tb td.cell-action{margin-top:10px}
+  #view-tasks .tb td.cell-action::before{display:none}
+  #view-tasks .tb td.cell-action .btn{width:100%;min-height:44px}
+
+  input[type=text],input[type=password],input[type=tel],input[type=number],
+  input[type=search],textarea,select{font-size:16px;min-height:44px;max-width:100%}
+
+  /* 复选框所在整行做成 44px 可点区域（label 包裹，点文字也能勾选） */
+  .chk{display:flex;align-items:center;gap:10px;min-height:44px;margin:8px 0}
+
+  .stagebar span{font-size:11px;padding:6px 4px}
+
+  #qrModal .qr-card{max-width:calc(100vw - 32px)}
+  .qr-box svg{width:min(220px,52vw);height:auto}
+
+  .lanbar{padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
+  body{padding-bottom:calc(68px + env(safe-area-inset-bottom,0px))}
+}
+
+/* 触摸设备（含平板）：交互目标 ≥44px，与屏幕宽度无关 */
+@media (pointer:coarse){
+  .btn{min-height:44px}
+  .btn-sm{min-height:44px;padding:8px 14px}
+  .lanbar .btn-sm{min-height:44px;padding:8px 12px}
+  input[type=text],input[type=password],input[type=tel],input[type=number],
+  input[type=search],textarea,select{font-size:16px;min-height:44px}
+}
