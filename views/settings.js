@@ -93,16 +93,20 @@
     if (!cloud) {
       const lan = view.lan || {}
       const canEnable = lan.canEnable !== false
+      // 不用 disabled：灰掉的控件只会让人"点不动"，却不知道该去哪改。
+      // 改为可点击 + 拦截 + 指路（滚到口令卡并聚焦新口令输入框）。
       html += '<div class="card"><h4>局域网访问</h4>' +
         '<label class="chk" style="margin-top:8px">' +
         '<input type="checkbox" id="setLanEnabled"' + (lan.enabled ? ' checked' : '') +
-        (canEnable ? '' : ' disabled') + '> ' +
+        (canEnable ? '' : ' data-blocked="1"') + '> ' +
         '允许同一 Wi‑Fi 下的手机或其他电脑访问</label>' +
-        '<p class="muted" style="margin-top:6px">' +
         (canEnable
-          ? '开启后页面底部会显示可复制的地址与二维码。修改监听地址需重启应用才生效（会要求重新登录）。'
-          : h.escapeHtml(lan.reason || '需先设置登录口令')) +
-        '</p>' +
+          ? '<p class="muted" style="margin-top:6px">' +
+            '开启后页面底部会显示可复制的地址与二维码。修改监听地址需重启应用才生效（会要求重新登录）。</p>'
+          : '<div class="lan-block">' +
+            '<p class="lan-block-text">' + h.escapeHtml(lan.reason || '需先设置登录口令') + '</p>' +
+            '<button class="btn btn-sm" id="btnGoSetPwd" type="button">先去设置登录口令 →</button>' +
+            '</div>') +
         (lan.needRestart
           ? '<p class="muted" style="margin-top:4px;color:var(--warn)">已修改，重启应用后生效。</p>'
           : '') +
@@ -128,7 +132,7 @@
             '<span class="mono">settings.json</span> 恢复出厂默认（同时会清掉接口与判分配置）。</p>' +
           '</div>'
 
-      html += '<div class="card"><h4>登录口令</h4>' +
+      html += '<div class="card" id="pwdCard"><h4>登录口令</h4>' +
         pwState +
         '<p class="muted" style="margin-top:10px">修改后立即生效，当前登录不会掉线；' +
         '口令以哈希形式保存，不存明文。</p>' +
@@ -306,14 +310,40 @@
       })
   }
 
+  /** 把用户带到口令卡：滚动定位 + 短暂高亮 + 聚焦新口令输入框 */
+  function goSetPassword() {
+    const h = need()
+    const card = h.$('#pwdCard')
+    const input = h.$('#setNewPwd')
+    if (card && card.scrollIntoView) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      card.classList.add('is-highlight')
+      setTimeout(function () { card.classList.remove('is-highlight') }, 1800)
+    }
+    const hint = h.$('#pwdHint')
+    if (hint) hint.textContent = '设置口令后即可开启局域网访问'
+    if (input) setTimeout(function () { input.focus({ preventScroll: true }) }, 320)
+  }
+
   function bindForm() {
     const h = need()
     const pwdBtn = h.$('#btnChangePwd')
     if (pwdBtn) pwdBtn.onclick = changePassword
     const lanChk = h.$('#setLanEnabled')
     if (lanChk) {
-      lanChk.onchange = function () { saveLan(lanChk.checked) }
+      lanChk.onchange = function () {
+        // 仍在用出厂默认口令：不静默吞掉，复位并向用户指路
+        if (lanChk.getAttribute('data-blocked') === '1') {
+          lanChk.checked = false
+          h.toast('先设置登录口令，才能开启局域网访问')
+          goSetPassword()
+          return
+        }
+        saveLan(lanChk.checked)
+      }
     }
+    const goBtn = h.$('#btnGoSetPwd')
+    if (goBtn) goBtn.onclick = goSetPassword
     const copyBtn = h.$('#btnCopyDataDir')
     if (copyBtn) copyBtn.onclick = copyPath
     const copyPwd = h.$('#btnCopyPwd')

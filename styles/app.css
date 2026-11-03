@@ -458,3 +458,17 @@ body{padding-bottom:58px}
   .pwd-line{gap:8px}
   .pwd-line .btn{min-height:36px}
 }
+
+/* ---------------- 局域网开关·被拦截时的指路块 ---------------- */
+.lan-block{
+  margin-top:10px;padding:10px 12px;
+  border:var(--line-hair);border-radius:var(--r-sm);
+  border-left:3px solid var(--warn);background:#fdf8ee;
+}
+.lan-block-text{margin:0 0 8px;font-size:var(--fs-xs);line-height:1.6;color:var(--ink-2)}
+
+/* 从开关跳到口令卡时的短暂高亮，帮助定位 */
+#pwdCard.is-highlight{
+  box-shadow:0 0 0 2px var(--accent);
+  transition:box-shadow var(--dur-fast) ease-out;
+}

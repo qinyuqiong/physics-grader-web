@@ -578,6 +578,27 @@ async function setRoster(page, cls, names) {
     check('自定义态不渲染默认口令元素', (await page.$('#pwdDefaultValue')) === null)
     check('页面任意位置不含实际口令', (await page.textContent('body')).indexOf(PASSWORD) === -1)
 
+    // 局域网开关：本实例已自定义口令 → 应可正常开关（默认口令下被拦截并指路，由单测静态契约守护）
+    await page.waitForSelector('#setLanEnabled', { timeout: 8000 })
+    var lanDisabled = await page.evaluate(() => document.querySelector('#setLanEnabled').disabled)
+    check('已自定义口令时开关可点击（非 disabled）', lanDisabled === false)
+    await page.evaluate(() => document.querySelector('#setLanEnabled').click())
+    await page.waitForFunction(function () {
+      return document.querySelector('#toast').textContent.indexOf('已开启') > -1
+    }, { timeout: 8000 })
+    check('开启后提示「重启应用后生效」',
+      (await page.textContent('#settingsBody')).indexOf('重启应用后生效') > -1)
+    // 关回去，避免影响后续步骤
+    await page.waitForFunction(function () {
+      var c = document.querySelector('#setLanEnabled')
+      return c && c.checked === true
+    }, { timeout: 8000 })
+    await page.evaluate(() => document.querySelector('#setLanEnabled').click())
+    await page.waitForFunction(function () {
+      return document.querySelector('#toast').textContent.indexOf('已关闭') > -1
+    }, { timeout: 8000 })
+    check('可再次关闭并恢复默认状态', true)
+
     // M5：数据目录可见可复制——老师才知道备份什么
     var dataDirText = (await page.textContent('#dataDirPath')).trim()
     check('设置页显示数据目录', /data$/i.test(dataDirText) && dataDirText.length > 6, dataDirText)
