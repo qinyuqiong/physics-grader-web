@@ -44,3 +44,6 @@ dist/
 dist-electron/
 dist-desktop/
 dist-desktop.old-*/
+
+# Electron 打包产物（含半成品/隔离的语言包，不入库）
+dist-exe*/
