@@ -195,6 +195,15 @@ class DefaultPasswordTest(unittest.TestCase):
         self.assertFalse(j['canEnable'], '默认口令下不应允许开启局域网访问')
         self.assertTrue(j['reason'], '应给出可读原因')
 
+    def test_password_state_exposes_default_value(self):
+        """默认态：设置页要能看到出厂口令，否则「忘了口令」只能来问人。
+        该值来自源码常量、安装包内本就是明文，回显不增加泄露面。"""
+        st, j = self.srv.req('GET', '/api/settings')
+        pwd = j.get('password') or {}
+        self.assertTrue(pwd.get('isDefault'), json.dumps(pwd, ensure_ascii=False))
+        self.assertEqual(pwd.get('value'), DEFAULT_PW, '默认态应回显出厂值')
+        self.assertEqual(pwd.get('source'), 'default')
+
     def test_enable_rejected(self):
         st, j = self.srv.req('PUT', '/api/settings', {'lan': {'enabled': True}})
         self.assertEqual(st, 400, '默认口令下开启应被拒绝')
@@ -238,6 +247,13 @@ class ChangePasswordTest(unittest.TestCase):
 
         st, lan = srv.req('GET', '/api/lan')
         self.assertTrue(lan['canEnable'], '改过口令后应允许开启局域网访问')
+
+        # 改完之后必须转为「自定义态」：不再回显任何口令值
+        st, view = srv.req('GET', '/api/settings')
+        pwd = view.get('password') or {}
+        self.assertFalse(pwd.get('isDefault'), '改口令后 isDefault 应为 False')
+        self.assertEqual(pwd.get('value'), '', '自定义口令不得回显')
+        self.assertEqual(pwd.get('source'), 'custom')
 
         # 新口令可登录
         st, _ = srv.login(NEW_PW)

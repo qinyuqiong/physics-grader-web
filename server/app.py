@@ -246,8 +246,6 @@ def merge_settings(cur, patch):
 def settings_public_view():
     """对外视图：只给掩码，永不回明文 Key"""
     s = load_settings()
-    if not using_default_password():
-        print('[提示] 登录口令已自定义')
     eff = effective_llm()
     gr = s.get('grading') or {}
     return {
@@ -269,6 +267,8 @@ def settings_public_view():
         'logFile': os.path.join(DATA_DIR, 'logs', 'app.log'),
         # 局域网状态随设置一起返回：设置页要同时显示开关与"当前是否需重启"
         'lan': lan_view(),
+        # 口令状态：默认态回显出厂值（源码公开），自定义态只报状态
+        'password': password_view(),
     }
 
 
@@ -313,6 +313,22 @@ def using_default_password():
     if stored_password_hash():
         return False
     return GRADER_PASSWORD == DEFAULT_PASSWORD
+
+
+def password_view():
+    """口令对外状态：只说明「是不是出厂默认」，自定义口令永不回显。
+
+    出厂默认值来源于源码常量，安装包内亦为明文，任何拿到包的人都能读到，
+    因此回显它不增加泄露面；而「忘了口令又查不到」会把人挡在门外，
+    所以默认态直接给出该值。自定义（含环境变量覆盖）一律只报状态。
+    """
+    is_default = using_default_password()
+    return {
+        'isDefault': is_default,
+        'value': DEFAULT_PASSWORD if is_default else '',
+        'source': 'default' if is_default else 'custom',
+        'minLength': 8,
+    }
 
 
 # ---------------- 监听地址与局域网 ----------------
