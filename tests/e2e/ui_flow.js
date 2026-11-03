@@ -571,6 +571,13 @@ async function setRoster(page, cls, names) {
     check('已配置的 Key 只显示状态与掩码（不回显明文）',
       (await page.textContent('#settingsBody')).indexOf('已配置') > -1)
 
+    // 口令状态行：本实例用 E2E_PASSWORD 覆盖默认值 → 属自定义态，只报状态、绝不回显
+    var pwdText = await page.textContent('#settingsBody')
+    check('口令卡显示「已自定义口令」', pwdText.indexOf('已自定义口令') > -1,
+      pwdText.slice(pwdText.indexOf('登录口令'), pwdText.indexOf('登录口令') + 60))
+    check('自定义态不渲染默认口令元素', (await page.$('#pwdDefaultValue')) === null)
+    check('页面任意位置不含实际口令', (await page.textContent('body')).indexOf(PASSWORD) === -1)
+
     // M5：数据目录可见可复制——老师才知道备份什么
     var dataDirText = (await page.textContent('#dataDirPath')).trim()
     check('设置页显示数据目录', /data$/i.test(dataDirText) && dataDirText.length > 6, dataDirText)

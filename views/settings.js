@@ -109,9 +109,29 @@
         '</div>'
 
       // 登录口令：改完立即生效，存 PBKDF2 哈希不存明文
+      // 状态行：默认态直接给出出厂值（源码里就是明文，包内可读），
+      // 避免「忘了口令又查不到」被挡在登录页外；自定义态只报状态、不回显。
+      const pw = view.password || {}
+      const pwState = pw.isDefault
+        ? '<div class="pwd-state is-default">' +
+            '<div class="pwd-line">' +
+              '<span class="pwd-label">当前使用出厂默认口令</span>' +
+              '<code class="mono pwd-value" id="pwdDefaultValue">' + h.escapeHtml(pw.value || '') + '</code>' +
+              '<button class="btn btn-sm" id="btnCopyPwd" type="button">复制</button>' +
+            '</div>' +
+            '<p class="muted pwd-note">这个值写在安装包里，任何拿到安装包的人都能看到；' +
+            '开放局域网或给其他老师使用前，请在下方改成自己的。</p>' +
+          '</div>'
+        : '<div class="pwd-state is-custom">' +
+            '<b>已自定义口令</b>' +
+            '<p class="muted pwd-note">出于安全考虑不回显。忘记时可删除数据目录下的 ' +
+            '<span class="mono">settings.json</span> 恢复出厂默认（同时会清掉接口与判分配置）。</p>' +
+          '</div>'
+
       html += '<div class="card"><h4>登录口令</h4>' +
-        '<p class="muted" style="margin-top:6px">出厂默认口令写在安装包里，等于公开；' +
-        '对外开放前必须改成自己的。修改后立即生效，当前登录不会掉线。</p>' +
+        pwState +
+        '<p class="muted" style="margin-top:10px">修改后立即生效，当前登录不会掉线；' +
+        '口令以哈希形式保存，不存明文。</p>' +
         '<label>当前口令</label>' +
         '<input type="password" id="setOldPwd" autocomplete="current-password">' +
         '<label>新口令（至少 8 位）</label>' +
@@ -212,16 +232,21 @@
     })
   }
 
-  function copyPath() {
+  /** 复制指定元素的文本（统一走 ui/clipboard.js：被拒会自动降级 execCommand） */
+  function copyElementText(selector, okText) {
     const h = need()
-    const el = h.$('#dataDirPath')
+    const el = h.$(selector)
     const text = el ? el.textContent.trim() : ''
     if (!text) return
-    const done = function () { h.toast('数据目录路径已复制') }
-    const fail = function (e) { h.toast('复制失败：' + (e && e.message ? e.message : e)) }
     const clip = window.GraderClipboard
+    const done = function () { h.toast(okText) }
+    const fail = function (e) { h.toast('复制失败：' + (e && e.message ? e.message : e)) }
     if (!clip) { fail(new Error('剪贴板模块未加载')); return }
     clip.copyText(text).then(done).catch(fail)
+  }
+
+  function copyPath() {
+    copyElementText('#dataDirPath', '数据目录路径已复制')
   }
 
   /** 修改登录口令：失败时保留输入，成功则刷新整页（canEnable 可能随之变化） */
@@ -291,6 +316,8 @@
     }
     const copyBtn = h.$('#btnCopyDataDir')
     if (copyBtn) copyBtn.onclick = copyPath
+    const copyPwd = h.$('#btnCopyPwd')
+    if (copyPwd) copyPwd.onclick = function () { copyElementText('#pwdDefaultValue', '口令已复制') }
     const saveBtn = h.$('#btnSaveSettings')
     if (saveBtn) saveBtn.onclick = save
     const resetBtn = h.$('#btnResetSettings')

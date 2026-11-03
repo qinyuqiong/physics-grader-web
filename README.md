@@ -86,9 +86,9 @@ python tests/test_launcher.py  # 启动器（当前 11 项：端口/探活/运�
 python tests/test_package.py   # 打包（当前 11 项：完整性/边界/清单 sha256/幂等/体积/zip/便携运行时）
 node tests/electron_contract.js # Electron 契约（当前 15 项：端口/健康/数据目录/env，与 Python 同规格）
 python tests/test_electron.py  # Electron 静态契约（当前 45 项：安全默认/进程/托盘/打包/首屏；无产物时部分跳过）
-python tests/test_lan.py      # 局域网访问与口令（当前 8 项：开关/改口令/哈希存储/默认口令拦截）
-python tests/smoke_server.py   # 服务端冒烟（当前 72 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
-node tests/e2e/ui_flow.js      # 浏览器全链路（当前 109 项，需先起服务与 mock，见 tests/e2e/README.md）
+python tests/test_lan.py      # 局域网访问与口令（当前 9 项：开关/改口令/哈希存储/默认口令拦截/口令状态回显规则）
+python tests/smoke_server.py   # 服务端冒烟（当前 79 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
+node tests/e2e/ui_flow.js      # 浏览器全链路（当前 112 项，需先起服务与 mock，见 tests/e2e/README.md）
 ```
 
 **打一个可双击的分发包**（路线 C；加 `--download-runtime` 则目标机无需装 Python）：

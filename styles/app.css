@@ -435,3 +435,26 @@ body{padding-bottom:58px}
   input[type=text],input[type=password],input[type=tel],input[type=number],
   input[type=search],textarea,select{font-size:16px;min-height:44px}
 }
+
+/* ---------------- 设置页·口令状态行 ---------------- */
+/* 默认态把出厂值摆在明面上（源码与安装包内本就是明文），避免「忘了口令又查不到」；
+   自定义态只报状态、不回显。视觉上用左侧色条区分，不靠颜色单独承载信息。 */
+.pwd-state{
+  margin-top:10px;padding:10px 12px;
+  border:var(--line-hair);border-radius:var(--r-sm);background:var(--surface-2);
+}
+.pwd-state.is-default{border-left:3px solid var(--warn);background:#fdf8ee}
+.pwd-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pwd-label{font-size:var(--fs-sm);color:var(--ink-2)}
+.pwd-value{
+  font-size:var(--fs-md);font-weight:700;letter-spacing:.04em;
+  background:var(--surface);border:var(--line-hair);border-radius:2px;
+  padding:2px 8px;user-select:all;
+}
+.pwd-note{margin:6px 0 0;line-height:1.6;font-size:var(--fs-xs)}
+.pwd-state.is-custom b{font-size:var(--fs-sm)}
+
+@media (max-width:820px){
+  .pwd-line{gap:8px}
+  .pwd-line .btn{min-height:36px}
+}
