@@ -542,6 +542,60 @@ test('每个 window 全局的定义文件都被 index.html 加载', () => {
   assert.deepStrictEqual(missing.map((n) => n + '@' + defs[n]), [])
 })
 
+/* ================= 移动端适配契约（静态护栏） ================= */
+section('移动端适配')
+
+const fsMod = require('fs')
+const CSS_RAW = fsMod.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8')
+const CSS_ONE = CSS_RAW.split('\n').join(' ')
+const HTML_SRC = fsMod.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+const APP_SRC = fsMod.readFileSync(path.join(ROOT, 'app.js'), 'utf8')
+
+function has(hay, needle, why) {
+  assert.ok(hay.indexOf(needle) > -1, why + '（未找到 ' + needle + '）')
+}
+
+test('窄屏任务表改为卡片列表（隐藏表头 + data-label 显示字段名）', () => {
+  has(CSS_RAW, '#view-tasks .tb thead{display:none}', '缺少隐藏表头的规则')
+  has(CSS_RAW, 'content:attr(data-label)', '缺少字段名前缀')
+  has(CSS_RAW, '#view-tasks .tb td', '缺少卡片单元格规则')
+  has(CSS_RAW, 'td.cell-task', '缺少任务名作为卡片标题的规则')
+})
+
+test('任务行渲染带 data-label（否则卡片模式只剩裸值）', () => {
+  const labels = ['任务', '班级', '次数', '学生数', '状态', '创建时间']
+  for (const lab of labels) {
+    has(APP_SRC, 'data-label="' + lab + '"', '缺少 data-label=' + lab)
+  }
+})
+
+test('移动端输入框字号 16px（低于 16px 时 iOS 聚焦会放大整页）', () => {
+  has(CSS_ONE, 'input[type=text]', '缺少输入框选择器')
+  has(CSS_ONE, 'font-size:16px;min-height:44px;max-width:100%', '输入框未同时提升字号与高度')
+})
+
+test('触摸设备交互目标 44px（与宽度无关，覆盖平板）', () => {
+  const i = CSS_ONE.indexOf('@media (pointer:coarse)')
+  assert.ok(i > -1, '缺少触摸设备媒体查询')
+  const coarse = CSS_ONE.slice(i)
+  has(coarse, '.btn{min-height:44px}', '触摸下 .btn 未到 44px')
+  has(coarse, '.btn-sm{min-height:44px', '触摸下 .btn-sm 未到 44px')
+})
+
+test('底栏留出 iPhone 底部安全区且 body 留白足够', () => {
+  has(CSS_RAW, 'env(safe-area-inset-bottom', '缺少安全区适配')
+  has(CSS_ONE, 'body{padding-bottom:calc(68px', 'body 底部留白不足 60px，会被底栏遮挡')
+})
+
+test('头部按钮整组换行（否则「退出登录」单独占一行）', () => {
+  has(HTML_SRC, 'class="header-actions"', '缺少按钮组容器')
+  has(CSS_ONE, '.header-actions{flex:1 1 100%', '窄屏下按钮组未整行换行')
+})
+
+test('窄屏断点覆盖 iPad 竖屏（768px）', () => {
+  has(CSS_ONE, 'max-width:820px', '断点仍是 720px，768 平板会走桌面布局')
+})
+
 /* ================= ui/qr.js（二维码 SVG） ================= */
 section('ui/qr.js（二维码）')
 const qrMod = require(path.join(ROOT, 'ui', 'qr.js'))
