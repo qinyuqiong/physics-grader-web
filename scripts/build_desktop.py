@@ -184,11 +184,44 @@ def detect_version(explicit=None):
         return json.load(f)['version']
 
 
+def detect_electron_version():
+    with open(os.path.join(ELECTRON_DIR, 'package.json'), encoding='utf-8') as f:
+        return json.load(f)['devDependencies']['electron']
+
+
+def resolve_electron_zip_dir():
+    """找本机已缓存的 Electron 内核 zip，命中就离线打包。
+
+    @electron/packager 默认每次联网确认内核，本机常年因代理证书链取不到（表现为
+    「打包失败：fetch failed」）。缓存命中时直接喂 electronZipDir，构建完全可离线复现。
+    """
+    ev = detect_electron_version()
+    base = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'),
+                        'electron', 'Cache')
+    if not os.path.isdir(base):
+        return None
+    target = 'electron-v%s-win32-x64.zip' % ev
+    for name in os.listdir(base):
+        cand = os.path.join(base, name, target)
+        if os.path.isfile(cand):
+            return os.path.dirname(cand)
+    return None
+
+
 def run_packager(backend_dir, runtime_dir, out_dir, version):
     node = os.environ.get('NODE') or 'node'
     cmd = [node, os.path.join(ELECTRON_DIR, 'pack.js'), backend_dir, runtime_dir, out_dir, version]
+    env = dict(os.environ)
+    zip_dir = resolve_electron_zip_dir()
+    if zip_dir:
+        env['ELECTRON_ZIP_DIR'] = zip_dir
+        print('    Electron 内核：本地缓存（%s）' % zip_dir)
+    else:
+        # 没有缓存才联网，走国内镜像避免 GitHub 直连失败
+        env.setdefault('ELECTRON_MIRROR', 'https://npmmirror.com/mirrors/electron/')
+        print('    Electron 内核：需联网下载（%s）' % env['ELECTRON_MIRROR'])
     print('执行打包：%s' % ' '.join(cmd))
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env,
                        encoding='utf-8', errors='replace')
     if r.returncode != 0:
         print(r.stdout)

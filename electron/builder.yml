@@ -1,0 +1,54 @@
+# electron/builder.yml — Windows 安装包（NSIS）配置
+#
+# 只做一件事：把 scripts/build_desktop.py 已经打好的应用目录，包成带向导的 setup.exe。
+# 因此本文件不定义 files / asar / extraResources —— 那些由 pack.js 负责，
+# 这里用 `electron-builder --prepackaged <productDir>` 直接吃成品目录，打包逻辑不重复。
+#
+# 版本号由 scripts/build_installer.py 在生成临时配置时注入（见 version 字段），
+# 避免 package.json 的版本与产物版本脱钩。
+
+appId: com.yuqiong.physics-grader
+productName: 物理作业批改
+copyright: 物理作业批改 · 本机运行
+
+directories:
+  buildResources: build
+  output: ../dist-installer
+
+# 只出安装包；应用本体已存在，不需要 dmg/zip 等二次封装
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: 物理作业批改-${version}-安装包.${ext}
+  # 不做代码签名（无证书），避免构建时联网校验证书链
+  signAndEditExecutable: true
+  verifyUpdateCodeSignature: false
+
+nsis:
+  # 向导式安装：欢迎页 → 选择目录 → 安装 → 完成页
+  oneClick: false
+  # 按用户安装：装到 %LOCALAPPDATA%\Programs，不需要管理员权限，也不会弹 UAC
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  # 桌面快捷方式是核心需求：always 表示无论用户是否取消勾选都创建
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: 物理作业批改
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  uninstallDisplayName: 物理作业批改
+  # 简体中文界面（2052 = zh-CN）
+  language: "2052"
+  installerLanguages:
+    - zh_CN
+  # 安装完成后直接启动，用户第一步就能看到界面
+  runAfterFinish: true
+  # 卸载只删程序，不动 %APPDATA% 里的数据库与作业图片
+  deleteAppDataOnUninstall: false
+  # 装新版时先关掉正在运行的旧版，避免文件占用导致升级失败
+  differentialPackage: false

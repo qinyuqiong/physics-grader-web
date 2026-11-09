@@ -25,6 +25,14 @@ if (!backendDir || !runtimeDir || !outDir) {
 
 const electronDir = path.resolve(__dirname)
 
+// Electron 内核 zip 的来源：
+//   ELECTRON_ZIP_DIR 指向已解压缓存的目录时直接用本地 zip，完全离线、不校验下载；
+//   未设置则由 @electron/packager 自行下载（走 ELECTRON_MIRROR 或官方源）。
+const electronZipDir = process.env.ELECTRON_ZIP_DIR || undefined
+if (electronZipDir) {
+  console.log('使用本地 Electron 内核缓存：' + electronZipDir)
+}
+
 packager({
   dir: electronDir,
   name: '物理作业批改',
@@ -34,6 +42,7 @@ packager({
   overwrite: true,
   icon: path.join(electronDir, 'build', 'icon.ico'),
   appVersion: version || '0.0.0',
+  ...(electronZipDir ? { electronZipDir: electronZipDir } : {}),
   appCopyright: '物理作业批改 · 本机运行',
   // 主进程只 require 内置 electron 与本地文件，运行期不需要任何 npm 依赖
   ignore: [/node_modules/, /\/dist\//, /\.map$/],
