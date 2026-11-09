@@ -85,11 +85,20 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 
 ### 1. 准备构建环境（只需一次）
 
-| 依赖 | 要求 | 说明 |
-| --- | --- | --- |
-| Python | 3.13+ | 后端零第三方依赖，只用标准库，无需 pip 安装任何包 |
-| Node.js | 22.x（含 npm） | **仅 Electron 桌面版需要**；便携包不需要 |
-| 网络 | 首次构建需联网 | 下载 Electron 运行时（约 120 MB）与官方便携 Python（约 11 MB），之后走本地缓存 |
+**依赖版本总表**——精确版本以代码里的常量与 lock 文件为准，升级依赖时同步修改常量和本表：
+
+| 依赖 | 版本 | 版本来源 | 用途与约束 |
+| --- | --- | --- | --- |
+| Python（后端 + 打包脚本） | 开发 **3.13+**；产物内置 **3.13.12**（`python-3.13.12-embed-amd64.zip`） | `scripts/build_package.py` 的 `RUNTIME_VERSION` / `RUNTIME_SHA256` | 后端只用标准库，无需 pip 安装；Py3.13 已移除 `cgi`（标准库模块），multipart 为手写解析 |
+| Node.js | **>= 22.12.0**（本机实测 22.22.2） | `scripts/build_desktop.py` 的 `MIN_NODE` | 仅 Electron 桌面版打包需要；`@electron/packager` 是 ESM（ES 模块），Node 18/20 会报 `ERR_REQUIRE_ESM`；脚本自动探测够新的 Node，也可用 `NODE` 环境变量指定 |
+| npm / lockfile | 随 Node 22 提供；`lockfileVersion = 3` | `electron/package-lock.json` | 在 `electron/` 下执行 `npm install` |
+| Electron | **45.1.0**（精确锁定，不用 `^` / `~`） | `electron/package.json` + 锁文件 | 桌面壳内核，版本浮动会导致不同机器内核不一致 |
+| @electron/packager | 声明 `^20.3.0`，锁文件锁定 **20.3.0** | 同上 | ESM 包，`engines` 要求 `node >= 22.12.0` |
+| Playwright + Chromium | **未锁定**（按需安装） | `tests/e2e/README.md` | 仅 `ci.sh --e2e` 需要：`npm i playwright && npx playwright install chromium`；不进入产物 |
+| 云 SDK（仅云模式） | `@tencent-ai/workbuddy-cloud-sdk@dev`（jsDelivr CDN） | `index.html` | 自部署模式不加载；`dev` 是浮动 tag，正式发布前建议锁定具体版本 |
+| qrcode-generator | vendored 源码（MIT，上游未提供版本号） | `ui/qrcode-generator.js` | 本地文件，离线可用，无 CDN 依赖 |
+
+前端与后端运行时**零第三方依赖**：浏览器端只用原生 JS/CSS，Python 后端只用标准库。上表中除 Electron 壳外，其余依赖只出现在构建或可选测试环节。首次构建需联网下载 Electron 运行时（约 120 MB）与官方便携 Python（约 11 MB），之后走本地缓存。
 
 ```bash
 # Electron 桌面版先装构建依赖（只装在 electron/ 下，不进产物）
