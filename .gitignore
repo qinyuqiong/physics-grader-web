@@ -66,6 +66,8 @@ runtime/
 *.genie
 
 # —— 编辑器与系统杂物 ——
+# .NET 工具（如 git-credential-manager）在操作目录生成的哨兵文件，与本项目无关
+system-commandline-sentinel-files/
 .vscode/
 .idea/
 *.swp

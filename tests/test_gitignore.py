@@ -60,6 +60,7 @@ class IgnoreTest(unittest.TestCase):
         'build.zip',
         'debug.log',
         'Thumbs.db',
+        'system-commandline-sentinel-files/dotnet-suggest-registration-x',
     ]
 
     # 必须保留：源码、文档、示例配置、图标
