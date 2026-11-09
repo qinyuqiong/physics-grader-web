@@ -74,6 +74,111 @@ GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... py
 **云模式（发布后）**：模式自动判定（hostname 以 `.app.workbuddy.host` 结尾即 cloud），无需手改；
 确保 `config/publicConfig.js` 为激活真值；上线用 sites 发布并复用云 applicationId（Origin 精确匹配，否则云登录失效）。详见 `docs/部署与运维.md`。
 
+## 编译为可执行文件（Windows）
+
+把源码编译成「双击就能跑、目标机不用装 Python」的桌面程序。两种产物，按需选一种：
+
+| 产物 | 体积 | 形态 | 适合 |
+| --- | --- | --- | --- |
+| **Electron 桌面版**（推荐） | 330 MB / zip 150 MB | `物理作业批改.exe`，独立窗口 + 托盘 + 原生菜单 | 日常使用、发给其他老师 |
+| 便携包 | 20 MB / zip 10 MB | `启动.vbs` + 便携 Python，界面开在浏览器 | 机器老旧、只要最小体积；Electron 层故障时的兜底 |
+
+### 1. 准备构建环境（只需一次）
+
+| 依赖 | 要求 | 说明 |
+| --- | --- | --- |
+| Python | 3.13+ | 后端零第三方依赖，只用标准库，无需 pip 安装任何包 |
+| Node.js | 22.x（含 npm） | **仅 Electron 桌面版需要**；便携包不需要 |
+| 网络 | 首次构建需联网 | 下载 Electron 运行时（约 120 MB）与官方便携 Python（约 11 MB），之后走本地缓存 |
+
+```bash
+# Electron 桌面版先装构建依赖（只装在 electron/ 下，不进产物）
+cd electron
+npm install
+
+# 国内网络建议加镜像，否则 Electron 二进制经常下不动
+export ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+```
+
+### 2. 编译
+
+回到仓库根执行（Git Bash 或 Windows 终端均可）：
+
+```bash
+# ① Electron 桌面版（推荐）：exe + 便携 Python，目标机免装任何依赖
+python scripts/build_desktop.py --out dist-exe --zip
+
+# 本机没有便携 Python 缓存时，首次加 --download-runtime（自动下载并按固定 sha256 校验）
+python scripts/build_desktop.py --out dist-exe --download-runtime --zip
+
+# ② 便携包（轻量兜底）
+python scripts/build_package.py --download-runtime --zip
+```
+
+产物结构（Electron 版）：
+
+```
+dist-exe/物理作业批改-win32-x64/
+├── 物理作业批改.exe          ← 双击启动
+├── resources/app.asar        Electron 壳（窗口/托盘/菜单）
+├── resources/app-backend/    后端源码（server / grader / views / styles …）
+├── resources/runtime/        便携 Python（目标机无需安装）
+├── locales/                  仅保留 zh-CN 与 en-US（裁掉 53 个语言包省 47.7 MB）
+└── 使用说明.txt
+```
+
+同时生成 `.zip` 与 `.sha256`（分发校验用）、`build-desktop.json`（逐文件 sha256、体积、版本）。
+
+**构建期常见问题**
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `node_modules/electron/dist` 为空 | 二进制下载被跳过（网络或脚本限制） | `node node_modules/electron/install.js`，并设 `ELECTRON_MIRROR` |
+| 停在「裁剪语言包」 | 运行环境限制了批量删除 | 脚本已改为移动到 `locales-pruned/`；仍失败则先清空该目录再重试 |
+| 重复打包同一目录报错 | 目标目录被占用或不允许覆盖 | 换一个 `--out` 目录再打包 |
+
+### 3. 编译后如何运行
+
+1. 解压 `物理作业批改-win32-x64.zip`（或直接用 `dist-exe/物理作业批改-win32-x64/`）
+2. 双击 **`物理作业批改.exe`**
+3. 首次会先显示「正在启动本地服务…」约 1–2 秒，随后自动进入登录页
+
+启动后这些动作自动完成，不需要手工配置：
+
+- 从 8731 起自动挑一个空闲端口
+- 拉起包内 Python 后端，数据写入 `%APPDATA%\物理作业批改`
+- 窗口载入 `http://127.0.0.1:<端口>`；关窗即退出，后端随之结束，不留孤儿进程
+
+**首次登录口令**：为出厂默认值，启动后进入「设置 → 登录口令」即可看到当前口令并一键复制，**建议第一件事就改成自己的**。
+
+> 仍是出厂口令时，「局域网访问」开关会被拦下并要求先改口令——默认口令写在安装包里等于公开，用它开放局域网等于同网段任何人都能进。改完口令、勾选开关、重启应用后，页面底部会出现可复制的局域网地址与二维码。
+
+### 4. 首次使用流程
+
+| 步骤 | 操作 |
+| --- | --- |
+| ① 配置判分模型 | 设置 → 填 LLM 端点、API Key、模型 ID → 保存（立即生效，无需重启） |
+| ② 建任务 | 新建批改任务 → 填班级与第几次作业 → 上传标准答案图 |
+| ③ 传作业 | 上传学生作业照片（姓名图可选）；手机可扫页面底部二维码直接拍 |
+| ④ 校验答案 | 「校验答案」：模型核对题号/答案/分值是否自洽，不通过会列出证据 |
+| ⑤ 判分 | 「开始判分」，逐生并发；中途关闭或断电，重入后可续判 |
+| ⑥ 复核 | 只挑低置信度的看：改分、确认姓名、无明细时手工录分；核对缺交名单 |
+| ⑦ 定稿 | 「定稿」写入班级统计（缺交按 0 分计入分母，避免平均分虚高） |
+| ⑧ 报告 | 「学情报告」看逐题错误率与薄弱学生，可复制文本、导出 CSV 或直接打印 |
+
+### 5. 数据位置与备份
+
+| 项 | 位置 |
+| --- | --- |
+| 数据库 / 作业图片 / 接口配置 | `%APPDATA%\物理作业批改`（设置页「数据与备份」可复制路径） |
+| 程序本体 | 解压目录 |
+
+**备份** = 复制整个数据目录；**升级** = 覆盖程序目录即可，数据在程序目录之外不受影响。
+
+### 6. 卸载
+
+删除程序目录，再删除 `%APPDATA%\物理作业批改`。没有注册表项与后台服务，不残留。
+
 ## 测试
 
 ```bash
@@ -86,19 +191,13 @@ python tests/test_launcher.py  # 启动器（当前 11 项：端口/探活/运�
 python tests/test_package.py   # 打包（当前 11 项：完整性/边界/清单 sha256/幂等/体积/zip/便携运行时）
 node tests/electron_contract.js # Electron 契约（当前 15 项：端口/健康/数据目录/env，与 Python 同规格）
 python tests/test_electron.py  # Electron 静态契约（当前 45 项：安全默认/进程/托盘/打包/首屏；无产物时部分跳过）
+python tests/test_gitignore.py # 忽略规则（当前 4 项：数据/凭据/产物必须被忽略、源码不得被误忽略、已跟踪清单无敏感文件、无真实 Key 形态）
 python tests/test_lan.py      # 局域网访问与口令（当前 9 项：开关/改口令/哈希存储/默认口令拦截/口令状态回显规则）
 python tests/smoke_server.py   # 服务端冒烟（当前 79 项：会话/任务/上传/中文路径/名册/进度/脚本与样式表可伺服/静态边界/设置接口/401）
 node tests/e2e/ui_flow.js      # 浏览器全链路（当前 115 项，需先起服务与 mock，见 tests/e2e/README.md）
 ```
 
-**打一个可双击的分发包**（路线 C；加 `--download-runtime` 则目标机无需装 Python）：
-
-```bash
-python scripts/build_package.py --zip                      # dist/物理作业批改-<版本>/ + zip + sha256
-python scripts/build_package.py --download-runtime --zip   # 便携包（约 20MB / zip 10MB，离线可用）
-python scripts/build_desktop.py --out dist-electron --zip  # Electron 桌面版（约 330MB / zip 150MB，独立窗口+托盘）
-```
-产物里双击 `启动.vbs` 即可运行；数据落在 `%APPDATA%\物理作业批改`（设置页可看真实路径）。
+编译成可执行文件的完整步骤（环境准备 → 打包 → 运行 → 首次使用 → 备份与卸载）见上一节「编译为可执行文件（Windows）」。
 
 **提交前必须 `./scripts/ci.sh` 全绿**；改动涉及前端交互、脚本图或静态资源时，再跑一次 `--e2e`。
 
