@@ -61,8 +61,16 @@
       }
     } else {
       html += list.map(function (s) {
+        const who = s.idx + '. ' + (s.name || '（待识别）')
+        const group = 'review-' + s.idx
+        // 姓名图贴着姓名放：核对姓名时不用再滚到下面「学生答卷」找原图，点击即可放大
+        const thumb = s.name_image_path
+          ? '<img class="rv-thumb zoomable" data-src="' + h.escapeHtml(s.name_image_path) + '"' +
+            ' data-zoom="1" data-zoom-group="' + group + '"' +
+            ' data-zoom-caption="' + h.escapeHtml(who + ' · 姓名图') + '" alt="姓名图：点击放大">'
+          : '<span class="rv-thumb rv-thumb-empty" title="未上传姓名图">无图</span>'
         return '<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed #e5e7eb">' +
-          '<span style="min-width:110px">' + s.idx + '. ' + h.escapeHtml(s.name || '（待识别）') + '</span>' +
+          '<span class="rv-who">' + thumb + '<span class="rv-name">' + h.escapeHtml(who) + '</span></span>' +
           '<span class="grow">' + badgesHtml(s) + '</span>' +
           '<span class="muted">得分 ' + (s.score == null ? '-' : s.score) + ' / ' + (s.total_score == null ? '?' : s.total_score) + '</span>' +
           '<button class="btn btn-sm" data-review="' + s.idx + '" type="button">改分 / 确认姓名</button></div>'
@@ -70,6 +78,8 @@
     }
     box.innerHTML = html
     box.classList.remove('hidden')
+    // 与任务详情共用懒加载：拿到图片地址后同时补齐灯箱用的 data-zoom-src
+    if (h.hydrateImages) h.hydrateImages('#reviewBox')
     h.$$('#reviewBox [data-review]').forEach(function (b) {
       b.onclick = function () {
         const idx = +b.getAttribute('data-review')

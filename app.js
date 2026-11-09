@@ -538,6 +538,21 @@
     })
   }
 
+  /**
+   * 统一给懒加载图片补 src：云适配器可能返回 Promise，自部署返回字符串。
+   * 同时把最终地址写进 data-zoom-src，灯箱不依赖适配器就能打开原图。
+   */
+  function hydrateImages(scope) {
+    var a = state.adapters
+    $$(scope + ' img[data-src]').forEach(function (img) {
+      Promise.resolve(a.storage.imageUrl(img.getAttribute('data-src'))).then(function (u) {
+        if (!u) return
+        img.src = u
+        if (img.hasAttribute('data-zoom')) img.setAttribute('data-zoom-src', u)
+      }).catch(function () {})
+    })
+  }
+
   function openTask(taskId) {
     var a = state.adapters
     $('#taskTitle').textContent = taskId
@@ -562,25 +577,36 @@
       var gradedN = students.filter(function (s) { return s.grading_status === 'graded' }).length
       $('#btnReport').classList.toggle('hidden', !gradedN)
       if (!canRun) { setGateBtn(false); setGradeBtn(false) }
-      // 答案图
+      // 答案图：可点开看原图，同一任务的答案图为一组可左右切换
       var stds = task.standard_answer_images || []
-      if (!stds.length) { $('#stdImgs').innerHTML = '<span class="muted">未上传标准答案图</span>'; return }
-      $('#stdImgs').innerHTML = stds.map(function (s) { return '<img data-src="' + escapeHtml(s.path) + '" alt="">' }).join('')
-      $$('#stdImgs img').forEach(function (img) {
-        Promise.resolve(a.storage.imageUrl(img.getAttribute('data-src'))).then(function (u) { if (u) img.src = u }).catch(function () {})
-      })
-      // 学生
+      if (!stds.length) {
+        $('#stdImgs').innerHTML = '<span class="muted">未上传标准答案图</span>'
+      } else {
+        $('#stdImgs').innerHTML = stds.map(function (s, i) {
+          return '<img class="zoomable" data-src="' + escapeHtml(s.path) + '" data-zoom="1" data-zoom-group="std" ' +
+            'data-zoom-caption="' + escapeHtml('标准答案图 ' + (i + 1) + ' / ' + stds.length) + '" alt="标准答案图">'
+        }).join('')
+        hydrateImages('#stdImgs')
+      }
+      // 学生：姓名图 + 作业图同组，点开任一张可左右翻看该生全部图片
       $('#stuDetail').innerHTML = students.map(function (s) {
-        var imgs = (s.homework_image_paths || []).map(function (p) { return '<img data-src="' + escapeHtml(p) + '" alt="">' }).join('')
-        var nameImg = s.name_image_path ? '<img data-src="' + escapeHtml(s.name_image_path) + '" alt="">' : ''
+        var paths = s.homework_image_paths || []
+        var group = 'stu-' + s.idx
+        var label = s.idx + '. ' + (s.name || '（待识别）')
+        var imgs = paths.map(function (p, i) {
+          return '<img class="zoomable" data-src="' + escapeHtml(p) + '" data-zoom="1" data-zoom-group="' + escapeHtml(group) + '" ' +
+            'data-zoom-caption="' + escapeHtml(label + ' · 作业图 ' + (i + 1) + ' / ' + paths.length) + '" alt="作业图">'
+        }).join('')
+        var nameImg = s.name_image_path
+          ? '<img class="zoomable" data-src="' + escapeHtml(s.name_image_path) + '" data-zoom="1" data-zoom-group="' + escapeHtml(group) + '" ' +
+            'data-zoom-caption="' + escapeHtml(label + ' · 姓名图') + '" alt="姓名图">'
+          : ''
         var errPart = s.error_summary ? '<div class="grade-err">' + escapeHtml(s.error_summary) + '</div>' : ''
         return '<div class="stu" data-idx="' + s.idx + '"><h5>' + stuHeadHtml(s) +
           '</h5><div class="imgbox"><figure>' + (nameImg || '<div class="thumb-empty" style="width:110px;height:84px">无姓名图</div>') + '<figcaption>姓名图</figcaption></figure>' +
-          '<figure style="width:auto;flex:1"><div class="imgs">' + (imgs || '<div class="thumb-empty" style="width:110px;height:84px">无作业图</div>') + '</div><figcaption>作业图（' + (s.homework_image_paths || []).length + ' 张）</figcaption></figure></div>' + errPart + '</div>'
+          '<figure style="width:auto;flex:1"><div class="imgs">' + (imgs || '<div class="thumb-empty" style="width:110px;height:84px">无作业图</div>') + '</div><figcaption>作业图（' + paths.length + ' 张）</figcaption></figure></div>' + errPart + '</div>'
       }).join('')
-      $$('#stuDetail img[data-src]').forEach(function (img) {
-        Promise.resolve(a.storage.imageUrl(img.getAttribute('data-src'))).then(function (u) { if (u) img.src = u }).catch(function () {})
-      })
+      hydrateImages('#stuDetail')
     }).catch(function (e) {
       toast('加载失败：' + e.message)
     })
@@ -602,6 +628,8 @@
   function initViews() {
     if (viewsReady) return
     viewsReady = true
+    // 图片放大走文档级事件委托：缩略图是异步渲染的，绑定一次即可覆盖所有视图
+    if (window.UiLightbox) window.UiLightbox.bind()
     var host = {
       $: $, $$: $$, escapeHtml: escapeHtml, toast: toast,
       showView: showView, confirmModal: confirmModal,
@@ -612,6 +640,8 @@
       loadTasks: loadTasks,
       startAbsentFlow: function (opts) { return window.AbsentView.startAbsentFlow(opts) },
       configAdapter: function () { return state.adapters.config },
+      // 复核卡里的姓名图也走同一套懒加载 + 放大地址注入
+      hydrateImages: hydrateImages,
       // 保存设置后把判分参数写回全局配置，下一次判分立即生效
       applyGrading: function (grading) {
         window.APP_CONFIG = window.GraderSettings.applyGradingConfig(window.APP_CONFIG, grading)

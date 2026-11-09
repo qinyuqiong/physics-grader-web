@@ -23,7 +23,7 @@
 | `config/publicConfig.js` | 云模式真值（endpoint/publishableKey 等，已 ignore；模板见 `publicConfig.example.js`） |
 | `adapters/` | `index.js` 惰性入口 + `cloud.js`（SDK 直连）+ `local.js`（fetch 本地服务） |
 | `grader/` | 判分纯逻辑：`format`（班级键）/ `stats`（统计口径+含缺交汇总）/ `validate`（输出校验）/ `prompt`（口径模板）/ `worker`（并发池+续判，每生完成即落库）/ `grading`（判分引擎）/ `gating`（答案匹配闸门）/ `progress`（进度落库与刷新恢复）/ `roster`（名册解析与缺交候选）/ `review`（人工复核与定稿，P1-5）/ `report`（学情报告与导出：概览/逐题错误率/薄弱学生/文本·CSV，P2-1）/ `settings`（设置校验·合并·掩码，P4-1） |
-| `ui/` | 界面纯函数：`thumb.js`（缩略图旋转/宽高比补偿）、`qr.js`（二维码 SVG，自绘可单测）、`clipboard.js`（复制，含被拒后降级）、`qrcode-generator.js`（vendored MIT 库，离线可用） |
+| `ui/` | 界面纯函数：`thumb.js`（缩略图旋转/宽高比补偿）、`qr.js`（二维码 SVG，自绘可单测）、`clipboard.js`（复制，含被拒后降级）、`lightbox.js`（图片放大查看，复核姓名图 / 学生答卷 / 标准答案图共用，同组可左右切换）、`qrcode-generator.js`（vendored MIT 库，离线可用） |
 | `styles/` | `app.css`：设计令牌（颜色/字阶/间距/圆角/动效）+ 组件样式（工业实用方向，详见 `docs/视觉规范.md`） |
 | `views/` | 视图模块（P2-2 从 app.js 拆出，`init(host)` 显式注入依赖）：`absent`（名册与缺交）/ `review`（人工复核与定稿）/ `report`（学情报告与导出）/ `settings`（设置：LLM 凭据与判分参数） |
 | `server/` | 自部署模式 Python 单端口服务（stdlib 零依赖） |

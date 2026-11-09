@@ -1310,6 +1310,106 @@ test('视图模块 init 返回自身 API（可链式 init(...).bind()）', () =>
   assert.strictEqual(report.init(host), report)
 })
 
+/* ================= ui/lightbox.js（图片放大查看） ================= */
+section('ui/lightbox.js（图片放大查看）')
+const lightbox = require(path.join(ROOT, 'ui', 'lightbox.js'))
+
+// DOM-like 夹具：只实现灯箱读取的属性/方法，纯逻辑可单测，不依赖浏览器
+function zoomEl(attrs, src) {
+  return {
+    src: src || '',
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null
+    },
+  }
+}
+
+test('灯箱模块暴露全部 API', () => {
+  for (const fn of ['collectGroup', 'zoomSrc', 'open', 'close', 'step', 'isOpen', 'bind']) {
+    assert.strictEqual(typeof lightbox[fn], 'function', 'UiLightbox 缺 ' + fn)
+  }
+})
+test('collectGroup 按 DOM 顺序生成图片组，并定位被点击的那张', () => {
+  const els = [
+    zoomEl({ 'data-zoom-src': '/f/name.jpg', 'data-zoom-caption': '1. 甲 · 姓名图' }),
+    zoomEl({ 'data-zoom-src': '/f/hw1.jpg', 'data-zoom-caption': '1. 甲 · 作业图 1 / 2' }),
+    zoomEl({ 'data-zoom-src': '/f/hw2.jpg', 'data-zoom-caption': '1. 甲 · 作业图 2 / 2' }),
+  ]
+  const g = lightbox.collectGroup(els, els[1])
+  assert.strictEqual(g.items.length, 3)
+  assert.strictEqual(g.index, 1, '点第 2 张应打开第 2 张')
+  assert.strictEqual(g.items[0].src, '/f/name.jpg')
+  assert.strictEqual(g.items[2].caption, '1. 甲 · 作业图 2 / 2')
+})
+test('未加载出地址的图片被跳过，index 仍指向被点击的图', () => {
+  const els = [zoomEl({}, ''), zoomEl({}, '/f/hw1.jpg'), zoomEl({}, '/f/hw2.jpg')]
+  const g = lightbox.collectGroup(els, els[2])
+  assert.strictEqual(g.items.length, 2, '懒加载未完成的图不应进入灯箱')
+  assert.strictEqual(g.index, 1, '过滤空白图后仍应是第 2 项')
+})
+test('data-zoom-src 优先于 img.src，缺省 caption 自动编号', () => {
+  const el = zoomEl({ 'data-zoom-src': '/f/final.jpg' }, '/f/old.jpg')
+  assert.strictEqual(lightbox.zoomSrc(el), '/f/final.jpg')
+  const g = lightbox.collectGroup([el, zoomEl({}, '/f/b.jpg')], el)
+  assert.strictEqual(g.items[0].src, '/f/final.jpg')
+  assert.strictEqual(g.items[1].caption, '图片 2 / 2')
+})
+test('空组与空地址不会打开灯箱', () => {
+  assert.deepStrictEqual(lightbox.collectGroup([], null), { items: [], index: 0 })
+  assert.deepStrictEqual(lightbox.collectGroup([zoomEl({}, '')], null), { items: [], index: 0 })
+})
+test('复核行把姓名图放在姓名旁，且带可放大标记', () => {
+  globalThis.GraderReview = require(path.join(ROOT, 'grader', 'review.js'))
+  const review = require(path.join(ROOT, 'views', 'review.js'))
+  let html = ''
+  const box = {
+    set innerHTML(v) { html = v }, get innerHTML() { return html },
+    classList: { remove() {}, add() {} },
+  }
+  let hydrated = ''
+  review.init({
+    $: (sel) => sel === '#reviewBox' ? box : null,
+    $$: () => [],
+    escapeHtml: (s) => String(s == null ? '' : s),
+    toast() {}, db() { return {} }, currentTask() { return null }, openTask() {},
+    hydrateImages(scope) { hydrated = scope },
+  })
+  const s = {
+    idx: 1, name: '李名涛', grading_status: 'graded', name_confidence: 'low',
+    name_image_path: 'files/tasks/t/students/1/name.jpg',
+    grading_result: { score: 30, questions: [{ score: 30 }] },
+    score: 30, total_score: 38,
+  }
+  review.render({ status: 'ready', task_id: 't' }, [s])
+  assert(/<span class="rv-who"><img[^>]*><span class="rv-name">/.test(html), '姓名图未紧贴姓名')
+  assert(/class="rv-thumb zoomable"/.test(html), '缺少姓名图缩略图')
+  assert(/data-zoom="1"/.test(html), '姓名图没有放大标记')
+  assert(/data-zoom-group="review-1"/.test(html), '缺少分组标记')
+  assert(/data-src="files\/tasks\/t\/students\/1\/name\.jpg"/.test(html), '姓名图地址未写入')
+  assert(/data-zoom-caption="1\. 李名涛 · 姓名图"/.test(html), '缺少说明文字')
+  assert.strictEqual(hydrated, '#reviewBox', '渲染后未触发图片懒加载')
+})
+test('无姓名图时复核行给出占位，不产生可点开的元素', () => {
+  const review = require(path.join(ROOT, 'views', 'review.js'))
+  let html = ''
+  const box = {
+    set innerHTML(v) { html = v }, get innerHTML() { return html },
+    classList: { remove() {}, add() {} },
+  }
+  review.init({
+    $: (sel) => sel === '#reviewBox' ? box : null,
+    $$: () => [], escapeHtml: (s) => String(s == null ? '' : s),
+    toast() {}, db() { return {} }, currentTask() { return null }, openTask() {},
+    hydrateImages() {},
+  })
+  review.render({ status: 'ready', task_id: 't' }, [{
+    idx: 2, name: '黄贝贝', grading_status: 'graded', name_confidence: 'low',
+    grading_result: { score: 40, questions: [{ score: 40 }] }, score: 40, total_score: 40,
+  }])
+  assert(/rv-thumb-empty/.test(html), '缺少无图占位')
+  assert(!/data-zoom="1"/.test(html), '无图时不应出现可放大元素')
+})
+
 /* ================= 设置（P4-1） ================= */
 section('grader/settings.js（设置与凭据掩码）')
 const settingsMod = require(path.join(ROOT, 'grader', 'settings.js'))
