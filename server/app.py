@@ -194,13 +194,18 @@ def validate_settings_patch(patch):
 
 
 def merge_settings(cur, patch):
-    """部分合并设置；空 Key 表示不改，clearApiKey=true 才清除。返回 (next, changed)"""
+    """部分合并设置；空 Key 表示不改，clearApiKey=true 才清除。返回 (next, changed)
+
+    必须原样保留 cur 中本函数不处理的段（尤其 auth.passwordHash）：这里构造的是
+    「可编辑子树」，不是整个文件。早期版本只重建 llm/grading/lan 三个键，导致改过
+    的登录口令在下一次「保存设置 / 切换局域网」时被静默抹掉，服务端回落到出厂
+    默认口令 —— 表现为「修改口令没生效」。
+    """
     c = cur or {}
-    nxt = {
-        'llm': dict(c.get('llm') or {}),
-        'grading': dict(c.get('grading') or {'concurrency': 3, 'maxRetries': 3, 'baseDelayMs': 1000}),
-        'lan': dict(c.get('lan') or {'enabled': False}),
-    }
+    nxt = dict(c)  # 保留 auth 等未知段，以及后续新增的配置段
+    nxt['llm'] = dict(c.get('llm') or {})
+    nxt['grading'] = dict(c.get('grading') or {'concurrency': 3, 'maxRetries': 3, 'baseDelayMs': 1000})
+    nxt['lan'] = dict(c.get('lan') or {'enabled': False})
     changed = []
     pl = (patch or {}).get('llm') or {}
     if pl.get('base'):

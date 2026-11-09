@@ -272,6 +272,27 @@ class ChangePasswordTest(unittest.TestCase):
         stored = (data.get('auth') or {}).get('passwordHash') or ''
         self.assertTrue(stored.startswith('pbkdf2$'), '口令应以 pbkdf2 哈希存储：%r' % stored)
 
+        # 回归：改完口令后再保存任意设置 / 切换局域网开关，不得把 auth 段抹掉。
+        # 早期 merge_settings 只重建 llm/grading/lan 三个键，会静清掉口令哈希，
+        # 服务端随即回落到出厂默认口令（用户看到的就是「修改口令没生效」）。
+        st, _ = srv.req('PUT', '/api/settings', {'grading': {'concurrency': 4}})
+        self.assertEqual(st, 200, '保存判分参数失败')
+        st, _ = srv.req('PUT', '/api/settings', {'lan': {'enabled': True}})
+        self.assertEqual(st, 200, '开启局域网访问失败')
+
+        st, view = srv.req('GET', '/api/settings')
+        self.assertFalse((view.get('password') or {}).get('isDefault'),
+                         '保存设置 / 开关局域网后口令被重置为出厂默认')
+        with open(path, encoding='utf-8') as f:
+            data2 = json.load(f)
+        self.assertTrue((data2.get('auth') or {}).get('passwordHash'),
+                        'auth.passwordHash 不应被保存设置覆盖')
+
+        st, _ = srv.login(NEW_PW)
+        self.assertEqual(st, 200, '保存设置后新口令仍应可登录')
+        st, _ = srv.login(DEFAULT_PW)
+        self.assertEqual(st, 401, '保存设置后出厂默认口令仍应失效')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
