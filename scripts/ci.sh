@@ -52,6 +52,9 @@ step "Electron 契约（端口/健康/数据目录，Python 与 JS 同规格）"
 step "Electron 静态契约（安全默认/进程生命周期/产物）"
 "$PY" tests/test_electron.py
 
+step "安装包契约（向导/桌面快捷方式/卸载不删数据）"
+"$PY" tests/test_installer.py
+
 if [ "$WITH_E2E" = "1" ]; then
   step "真实浏览器全链路（Playwright）"
   ./scripts/e2e.sh

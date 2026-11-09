@@ -50,6 +50,7 @@ class IgnoreTest(unittest.TestCase):
         'credentials.json',
         'dist-exe-0.13.0/app.zip',
         'dist-electron/app.exe',
+        'dist-installer/物理作业批改-0.13.3-安装包.exe',
         'dist/physics-grader/使用说明.txt',
         '.cache/runtime/python.exe',
         '.workbuddy/memory/2026-11-03.md',
@@ -103,9 +104,11 @@ class IgnoreTest(unittest.TestCase):
         for f in out:
             low = f.replace('\\', '/').lower()
             if (low.startswith('data/') or low.startswith('grading_data/')
-                    or low.startswith('dist/') or 'node_modules/' in low
+                    or low.startswith('dist/') or low.startswith('dist-installer/')
+                    or low.startswith('dist-desktop/') or low.startswith('dist-exe')
+                    or 'node_modules/' in low
                     or low.endswith(('.db', '.sqlite', '.sqlite3', '.pyc',
-                                     '.asar', '.zip', '.key', '.pem'))
+                                     '.asar', '.zip', '.key', '.pem', '.exe'))
                     or low.endswith('settings.json')
                     or low == 'config/publicconfig.js'):
                 bad.append(f)
