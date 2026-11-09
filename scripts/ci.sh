@@ -16,6 +16,10 @@ WITH_E2E=0
 
 step() { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 
+# 最便宜的闸门放最前面：一旦 .gitignore 漏了数据/凭据，后面跑再多测试也没意义
+step "忽略规则（数据/凭据/构建产物不得入库）"
+"$PY" tests/test_gitignore.py
+
 step "语法检查（前端 + 服务端）"
 for f in app.js config.js adapters/*.js grader/*.js ui/*.js views/*.js electron/*.js tests/*.js tests/e2e/*.js; do
   "$NODE" --check "$f"
