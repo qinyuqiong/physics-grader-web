@@ -112,6 +112,7 @@ python scripts/build_desktop.py --out dist-exe --zip           # 只要免安装
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
+| `缺少便携运行时 …\.cache\runtime\py31312` | 便携 Python 是构建时下载的，不随仓库分发 | 加参数重新构建：`python scripts/build_desktop.py --download-runtime`（约 11 MB，自动校验 sha256）；或用 `--runtime-dir` 指向已有的运行时目录 |
 | `fetch failed` | 拿不到 Electron 内核 | 会自动用 `%LOCALAPPDATA%\electron\Cache` 里的缓存；没有缓存时设 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 再试 |
 | 卡在 `downloading nsis-...` | 直连 GitHub 下载失败 | 默认已走 npmmirror 镜像，仍失败可设 `ELECTRON_BUILDER_BINARIES_MIRROR` |
 | `Is not archive` | 上次打包中断留下了半个 `.nsis.7z` | 删掉 `dist-installer` 里那个 `.7z` 重新打包 |
