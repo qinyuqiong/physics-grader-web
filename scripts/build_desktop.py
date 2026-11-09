@@ -23,6 +23,7 @@ scripts/build_desktop.py — 打 Electron 桌面版（P6-1 E4）
   python scripts/build_desktop.py --download-runtime --zip   # 缺运行时则先下载
 """
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -184,8 +185,68 @@ def detect_version(explicit=None):
         return json.load(f)['version']
 
 
+# @electron/packager 20.x 是 ESM 且要求 Node >= 22.12.0；
+# CommonJS 的 require() 只在 Node 22.12+ 才能加载 ESM，低版本会抛 ERR_REQUIRE_ESM，
+# 报错信息完全看不出是版本问题（曾踩过：系统 nvm4w 的 node 是 18.4.0）。
+MIN_NODE = (22, 12, 0)
+
+
+def node_version(exe):
+    """返回 node 的版本号元组；无法执行或解析失败返回 None"""
+    try:
+        r = subprocess.run([exe, '-v'], capture_output=True, text=True, timeout=10,
+                           encoding='utf-8', errors='replace')
+        if r.returncode != 0:
+            return None
+        return tuple(int(p) for p in r.stdout.strip().lstrip('v').split('.')[:3])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def resolve_node():
+    """挑一个够新的 Node：先看 NODE 环境变量，再看 PATH，最后扫常见安装位置"""
+    explicit = os.environ.get('NODE')
+    if explicit:
+        v = node_version(explicit)
+        if v is None:
+            raise SystemExit('NODE 指向的 node 无法执行：%s' % explicit)
+        if v < MIN_NODE:
+            raise SystemExit('NODE 指向的 node 版本过低：%s（v%s），需要 >= v%s'
+                             % (explicit, '.'.join(map(str, v)), '.'.join(map(str, MIN_NODE))))
+        return explicit, v
+
+    home = os.path.expanduser('~')
+    candidates = ['node']
+    for pattern in (
+        os.path.join(home, '.workbuddy', 'binaries', 'node', 'versions', '*', 'node.exe'),
+        os.path.join(home, '.workbuddy', 'binaries', 'node', 'versions', '*', 'bin', 'node'),
+        os.path.join(home, 'AppData', 'Roaming', 'nvm', 'v*', 'node.exe'),
+        r'C:\nvm4w\v*\node.exe',
+        os.path.join(home, '.nvm', 'versions', 'node', '*', 'bin', 'node'),
+    ):
+        candidates.extend(sorted(glob.glob(pattern), reverse=True))
+
+    first = None
+    for exe in candidates:
+        v = node_version(exe)
+        if v is None:
+            continue
+        if first is None:
+            first = (exe, v)
+        if v >= MIN_NODE:
+            return exe, v
+
+    cur = 'v%s' % '.'.join(map(str, first[1])) if first else '不可用'
+    raise SystemExit(
+        '打包需要 Node >= v%s，当前 PATH 中的 node 为 %s。\n'
+        '原因：@electron/packager 20.x 是 ESM，Node 18/20 下 require() 会抛 ERR_REQUIRE_ESM。\n'
+        '解决：安装 Node 22，或设置 NODE 环境变量指向 node.exe 后重试，例如：\n'
+        '  set NODE=C:\\path\\to\\node.exe' % ('.'.join(map(str, MIN_NODE)), cur))
+
+
 def run_packager(backend_dir, runtime_dir, out_dir, version):
-    node = os.environ.get('NODE') or 'node'
+    node, nver = resolve_node()
+    print('    使用 Node：%s（v%s）' % (node, '.'.join(map(str, nver))))
     cmd = [node, os.path.join(ELECTRON_DIR, 'pack.js'), backend_dir, runtime_dir, out_dir, version]
     print('执行打包：%s' % ' '.join(cmd))
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
