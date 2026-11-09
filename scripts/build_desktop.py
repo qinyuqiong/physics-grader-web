@@ -18,7 +18,7 @@ scripts/build_desktop.py — 打 Electron 桌面版（P6-1 E4）
   本脚本产出 Electron 桌面版（约 200MB+），是主交付形态。两者共用同一份后端白名单规则。
 
 用法：
-  python scripts/build_desktop.py                 # 需要 .cache/runtime/py313 已存在
+  python scripts/build_desktop.py                 # 需要 .cache/runtime/py31312 已存在
   python scripts/build_desktop.py --zip           # 追加 zip + sha256
   python scripts/build_desktop.py --download-runtime --zip   # 缺运行时则先下载
 """
@@ -120,8 +120,8 @@ def stage_runtime(dst, runtime_src):
     if not os.path.isdir(runtime_src):
         raise SystemExit(
             '缺少便携运行时：%s\n'
-            '先执行：python scripts/build_package.py --download-runtime --zip\n'
-            '（或加 --download-runtime 让本脚本自动下载）' % runtime_src)
+            '先执行：python scripts/build_desktop.py --download-runtime\n'
+            '（或用 --runtime-dir 指向已有的便携 Python 目录）' % runtime_src)
     if os.path.isdir(dst):
         shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(runtime_src, dst)
@@ -238,7 +238,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default=os.path.join(ROOT, 'dist-desktop'))
     ap.add_argument('--version', default=None)
-    ap.add_argument('--runtime-dir', default=os.path.join(ROOT, '.cache', 'runtime', 'py313'))
+    ap.add_argument('--runtime-dir', default=None,
+                    help='便携 Python 运行时目录（默认按 build_package 的版本号推导）')
     ap.add_argument('--download-runtime', action='store_true')
     ap.add_argument('--zip', action='store_true')
     ap.add_argument('--data-dir-hint', default=r'%APPDATA%\物理作业批改')
@@ -254,17 +255,23 @@ def main():
     backend_dir = os.path.join(staging, 'app-backend')
     runtime_dir = os.path.join(staging, 'runtime')
 
-    if args.download_runtime and not os.path.isdir(args.runtime_dir):
-        sys.path.insert(0, HERE)
-        import build_package as BP
-        BP.fetch_runtime()
+    # 运行时目录名必须与 build_package.fetch_runtime 的解压目录一致。
+    # 曾经这里硬编码 py313，而 fetch_runtime 解压到 py31312，导致
+    # --download-runtime 明明下载成功、下一步却报「缺少便携运行时」。
+    sys.path.insert(0, HERE)
+    import build_package as BP
+    default_runtime = os.path.join(ROOT, '.cache', 'runtime',
+                                   'py' + BP.RUNTIME_VERSION.replace('.', ''))
+    runtime_src = os.path.abspath(args.runtime_dir) if args.runtime_dir else default_runtime
+    if args.download_runtime and not os.path.isdir(runtime_src):
+        runtime_src = BP.fetch_runtime()   # 必须用返回值：它才是实际解压到的目录
 
     print('1/4 暂存后端（白名单）…')
     n_backend = stage_backend(backend_dir)
     print('    %d 个文件' % n_backend)
 
     print('2/4 暂存便携运行时…')
-    n_runtime = stage_runtime(runtime_dir, args.runtime_dir)
+    n_runtime = stage_runtime(runtime_dir, runtime_src)
     print('    %d 个文件' % n_runtime)
 
     print('3/4 调用 @electron/packager …')

@@ -11,6 +11,8 @@
  *
  * 用法：node electron/pack.js <backendStaging> <runtimeStaging> <outDir> <version>
  */
+const fs = require('fs')
+const os = require('os')
 const path = require('path')
 
 const pkgLib = require('@electron/packager')
@@ -25,7 +27,36 @@ if (!backendDir || !runtimeDir || !outDir) {
 
 const electronDir = path.resolve(__dirname)
 
-packager({
+/**
+ * 找本机已缓存的官方 Electron zip，供离线打包使用。
+ * 查找顺序：ELECTRON_ZIP_DIR 环境变量 → 仓库 .cache/electron/ →
+ * %LOCALAPPDATA%/electron/Cache/ 下各 hash 子目录（@electron/get 的默认缓存）。
+ *
+ * 为什么需要它：@electron/get 即便命中 zip 缓存，也仍会联网拉 SHASUMS256.txt；
+ * github.com 不可达时 packager 抛 "fetch failed"，而本机 zip 其实是完整可用的。
+ */
+function findLocalElectronZip() {
+  const raw = require(path.join(electronDir, 'package.json')).devDependencies.electron
+  const electronVersion = raw.replace(/^[^0-9]*/, '')
+  const zipName = 'electron-v' + electronVersion + '-win32-x64.zip'
+  const candidates = []
+  if (process.env.ELECTRON_ZIP_DIR) candidates.push(process.env.ELECTRON_ZIP_DIR)
+  candidates.push(path.resolve(electronDir, '..', '.cache', 'electron'))
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
+  const cacheRoot = path.join(localAppData, 'electron', 'Cache')
+  try {
+    for (const entry of fs.readdirSync(cacheRoot, { withFileTypes: true })) {
+      if (entry.isDirectory()) candidates.push(path.join(cacheRoot, entry.name))
+    }
+  } catch (e) { /* 没有缓存目录，退回联网下载 */ }
+  for (const dir of candidates) {
+    const zip = path.join(dir, zipName)
+    if (fs.existsSync(zip)) return { dir: dir, zip: zip }
+  }
+  return null
+}
+
+const options = {
   dir: electronDir,
   name: '物理作业批改',
   platform: 'win32',
@@ -47,7 +78,16 @@ packager({
     ProductName: '物理作业批改',
     InternalName: '物理作业批改',
   },
-})
+}
+
+// 找到本地 zip 就走 electronZipDir，完全跳过 @electron/get 的联网下载
+const localZip = findLocalElectronZip()
+if (localZip) {
+  options.electronZipDir = localZip.dir
+  console.log('离线使用本地 Electron：' + localZip.zip)
+}
+
+packager(options)
   .then(function (paths) {
     console.log('打包完成：')
     paths.forEach(function (p) { console.log('  ' + p) })

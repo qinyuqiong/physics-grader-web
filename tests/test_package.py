@@ -160,7 +160,8 @@ class PortableTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='grader-pkg-portable-')
         self.B = load_build()
-        self.rt = os.path.join(RUNTIME_CACHE, 'py313')
+        # 目录名由 fetch_runtime 决定（py + 去点版本号，如 py31312），不要硬编码
+        self.rt = self.B.fetch_runtime(cache_dir=RUNTIME_CACHE)
         self.out, self.manifest = self.B.build(os.path.join(self.tmp, 'pkg'), '9.9.9', runtime_dir=self.rt)
 
     def tearDown(self):
