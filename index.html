@@ -80,13 +80,16 @@
     </div>
 
     <div id="wiz3" class="card hidden">
-      <label>添加学生</label>
-      <div class="row">
-        <input type="text" id="stuName" placeholder="姓名（可留空，判分时识别）" style="max-width:220px">
-        <button class="btn" id="btnAddStu" type="button">＋ 添加</button>
-      </div>
-      <p class="muted" style="margin-top:6px">每位学生需上传姓名图与作业图（可多张）；未填姓名的按「待识别」处理。</p>
       <div id="stuList"></div>
+      <!-- 添加入口放在列表下方：手机上连续加人时不用每次滚回页首 -->
+      <div id="stuAdd" style="margin-top:14px;padding-top:12px;border-top:1px dashed #e5e7eb">
+        <label>添加学生</label>
+        <div class="row">
+          <input type="text" id="stuName" placeholder="姓名（可留空，判分时识别）" style="max-width:220px">
+          <button class="btn" id="btnAddStu" type="button">＋ 添加</button>
+        </div>
+        <p class="muted" style="margin-top:6px">每位学生需上传姓名图与作业图（可多张）；未填姓名的按「待识别」处理。</p>
+      </div>
       <div class="row" style="margin-top:14px">
         <button class="btn" id="backStep2">← 上一步</button>
         <button class="btn btn-primary" id="toStep4">下一步 →</button>

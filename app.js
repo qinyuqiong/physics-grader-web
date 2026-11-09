@@ -993,11 +993,17 @@
       renderSummary()
       setStep(4)
     }
-    $('#btnAddStu').onclick = function () {
+    function addStudent() {
       var name = $('#stuName').value.trim()
       state.draft.students.push({ id: nextId(), name: name, nameImg: null, hwImgs: [] })
       $('#stuName').value = ''
       renderStudents()
+      // 添加入口已在列表下方，焦点留在输入框可连续录入，不必再往上找
+      $('#stuName').focus()
+    }
+    $('#btnAddStu').onclick = addStudent
+    $('#stuName').onkeydown = function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); addStudent() }
     }
     $('#btnSubmit').onclick = submitTask
     bindDrop($('#stdDrop'), $('#stdFile'), function (files) {

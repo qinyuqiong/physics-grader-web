@@ -44,7 +44,21 @@
       (canFinalize ? '<button class="btn btn-sm btn-primary" id="btnFinalize" type="button">定稿并写入班级统计</button>' : '') +
       '</div>'
     if (!list.length) {
-      html += '<div class="empty" style="margin-top:8px"><b>无需复核</b>全部学生均已出分且姓名置信度高。</div>'
+      // 空状态必须区分「还没判分」和「判完了确实不用复核」：
+      // 以前一律显示「全部学生均已出分」，未判分的任务会被误读为已完成。
+      const all = students || []
+      const total = all.length
+      const graded = all.filter(function (s) { return s.grading_status === 'graded' }).length
+      if (!total) {
+        html += '<div class="empty" style="margin-top:8px"><b>暂无学生</b>先在上传向导里添加学生并上传作业。</div>'
+      } else if (graded === 0) {
+        html += '<div class="empty" style="margin-top:8px"><b>尚未判分</b>还没有学生出分。点「开始判分」后，判分失败、姓名待确认或分数不一致的学生会列在这里。</div>'
+      } else if (graded < total) {
+        html += '<div class="empty" style="margin-top:8px"><b>部分学生尚未判分</b>已出分 ' + graded + ' / ' + total +
+          ' 人，还有 ' + (total - graded) + ' 人未出分；当前已出分的学生无需复核。</div>'
+      } else {
+        html += '<div class="empty" style="margin-top:8px"><b>无需复核</b>全部学生均已出分且姓名置信度高。</div>'
+      }
     } else {
       html += list.map(function (s) {
         return '<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed #e5e7eb">' +
