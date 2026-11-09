@@ -1,7 +1,7 @@
 /**
  * electron/main.js — Electron 主进程（P6-1 E1 + E2）
  *
- * 设计要点（详见 docs/Electron桌面化方案.md）：
+ * 设计要点：
  *   1. Electron 只做壳：窗口载入本机后端地址，界面仍由 Python 伺服
  *      → 前端一行不改，109 项 E2E 断言全部继续有效
  *   2. 安全默认不可回退：nodeIntegration=false、contextIsolation=true、sandbox=true
