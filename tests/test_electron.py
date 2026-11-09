@@ -6,7 +6,7 @@ tests/test_electron.py — Electron 桌面壳的静态契约测试（P6-1）
 设计原则：**不需要 Electron 二进制即可运行**。
 Electron 本体约 120MB，若让 CI 依赖它，门禁就变成"联网才能跑"。
 所以这里只做可确定验证的静态断言（文件结构 / 安全默认 / 进程契约 / 产物完整性），
-真实窗口行为由 docs/Electron桌面化方案.md 的 A1–A10 人工清单覆盖。
+真实窗口行为（启动、托盘、菜单、关窗退出）需人工验收。
 
 覆盖：
   E1 骨架：package.json 版本精确锁定、main.js 安全默认（contextIsolation / nodeIntegration）
