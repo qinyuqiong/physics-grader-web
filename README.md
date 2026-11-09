@@ -69,11 +69,60 @@
 | 卸载后残留一个空文件夹 | 卸载时程序仍占用该目录，系统稍后会清掉，也可以直接手动删除 |
 | 手机上能判分吗 | 能看进度、能复核改分、能拍照上传；判分建议在电脑上，页面保持打开 |
 
+## 自己编译打包（开发者）
+
+想从源码自己出安装包，按三步走，命令都在仓库根目录执行。
+
+### 1. 装一次环境
+
+| 依赖 | 要求 | 说明 |
+| --- | --- | --- |
+| Python | 3.13 以上 | 后端只用标准库，不需要 pip 安装任何包 |
+| Node.js | 22.12 以上 | 只有打桌面版/安装包才需要；版本过低会报 `ERR_REQUIRE_ESM` |
+| 网络 | 首次需要 | 下载 Electron 内核（约 120 MB）与便携 Python（约 11 MB），之后都走本机缓存 |
+
+```bash
+cd electron && npm install && cd ..     # 依赖只装在 electron/ 下，不会进产物
+```
+
+### 2. 打包
+
+```bash
+python scripts/build_installer.py                              # 一条命令出安装包（先打应用目录再封安装包，约 5 分钟）
+python scripts/build_installer.py --reuse --app-out dist-exe   # 应用目录没变，只重封安装包（约 1 分钟）
+python scripts/build_desktop.py --out dist-exe --zip           # 只要免安装绿色版（目录 + zip）
+```
+
+| 命令 | 产物 | 形态 |
+| --- | --- | --- |
+| `build_installer.py` | `dist-installer/物理作业批改-<版本>-安装包.exe` | 向导安装 + 桌面快捷方式，约 100 MB |
+| `build_desktop.py` | `dist-exe/物理作业批改-win32-x64/` | 解压即用，双击 `物理作业批改.exe`，约 330 MB |
+| `build_package.py --download-runtime --zip` | 便携包 | 约 20 MB，用浏览器打开界面，适合老旧机器兜底 |
+
+版本号取自 `electron/package.json`——要发 0.15.0，就改那个数字再打包（安装包文件名与 exe 属性会一起变）。每次打包同时生成 `.sha256`，便于分发校验。
+
+### 3. 提交前自检
+
+```bash
+./scripts/ci.sh          # 语法检查 + 单测 + 服务端冒烟，约 30 秒
+./scripts/ci.sh --e2e    # 追加真实浏览器全链路，需先装 playwright 与 chromium
+```
+
+### 打包常见问题
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `fetch failed` | 拿不到 Electron 内核 | 会自动用 `%LOCALAPPDATA%\electron\Cache` 里的缓存；没有缓存时设 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 再试 |
+| 卡在 `downloading nsis-...` | 直连 GitHub 下载失败 | 默认已走 npmmirror 镜像，仍失败可设 `ELECTRON_BUILDER_BINARIES_MIRROR` |
+| `Is not archive` | 上次打包中断留下了半个 `.nsis.7z` | 删掉 `dist-installer` 里那个 `.7z` 重新打包 |
+| 覆盖旧产物时被拦下 | 运行环境限制了批量删除 | 换个新目录：`--out dist-exe-0.15` |
+| `应用目录不完整` | 缺 exe / 后端 / 便携运行时 | 去掉 `--reuse` 重新打一次应用目录 |
+
 ## 隐私
 
 学生照片、成绩、名册都是个人隐私。这些数据只存在本机 `%APPDATA%\物理作业批改`，不会进代码仓库，除了你自己配置的模型接口之外不会发往任何地方。
 
 ## 关于这个项目
 
-面向中学物理教师的个人自用工具：Windows 桌面端，界面是网页，数据在本机。
-源码由 Python 与原生网页组成，构建与自检脚本放在 `scripts/`：打包安装程序用 `python scripts/build_installer.py`，提交前自检用 `./scripts/ci.sh`。
+面向中学物理教师的个人自用工具：Windows 桌面端，界面是网页，数据全部留在本机。
+
