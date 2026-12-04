@@ -21,7 +21,7 @@ step "忽略规则（数据/凭据/构建产物不得入库）"
 "$PY" tests/test_gitignore.py
 
 step "语法检查（前端 + 服务端）"
-for f in app.js config.js adapters/*.js grader/*.js ui/*.js views/*.js electron/*.js tests/*.js tests/e2e/*.js; do
+for f in app.js config.js adapters/*.js grader/*.js ui/*.js views/*.js electron/*.js tests/*.js tests/e2e/*.js scripts/*.js; do
   "$NODE" --check "$f"
 done
 "$PY" - <<'PY'
