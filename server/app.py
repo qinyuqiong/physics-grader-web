@@ -11,7 +11,7 @@ physics-grader-web/server/app.py — 自部署模式单端口服务（纯标准�
   5. /api/llm/*          OpenAI 兼容 LLM 代理（SSE 流式转发，Key 只在服务端环境变量）
 
 运行：
-  GRADER_PASSWORD=你的口令 python server/app.py            # 默认 0.0.0.0:8731
+  GRADER_PASSWORD=你的口令 python server/app.py            # 默认 127.0.0.1:8731（开局域网后 0.0.0.0）
   GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... python server/app.py
   PORT=3000 python server/app.py                            # sites 沙箱部署时由平台注入 PORT
 
@@ -20,10 +20,13 @@ physics-grader-web/server/app.py — 自部署模式单端口服务（纯标准�
   OPENAI_BASE      OpenAI 兼容端点（缺省 https://api.openai.com/v1）
   OPENAI_API_KEY   LLM Key（缺省空 → /api/llm/models 返回空列表，判分不可用）
   OPENAI_MODEL     模型 ID（缺省 gpt-4o-mini）
-  HOST/PORT        监听地址/端口（缺省 0.0.0.0:8731）
+  HOST/PORT        监听地址/端口（缺省 127.0.0.1:8731；settings.lan.enabled 后听 0.0.0.0）
+  GRADER_LAN_ALLOW 局域网客户端白名单（逗号分隔 IP；缺省只放行私有网段）
+  GRADER_ALLOW_PUBLIC=1  关闭「仅私有网段」限制（公网部署自担风险）
 """
 import hashlib
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -340,6 +343,30 @@ def password_view():
 # 默认只听本机。开局域网访问后听 0.0.0.0，改动需重启进程才生效。
 CURRENT_HOST = '127.0.0.1'
 
+# 局域网访问的客户端约束（防误把服务暴露到公网）：
+#   GRADER_LAN_ALLOW=192.168.1.23,10.0.0.5 → 只允许这些地址（白名单优先）
+#   GRADER_ALLOW_PUBLIC=1                 → 关闭私网限制（公网部署时自担风险）
+LAN_ALLOW = {ip.strip() for ip in os.environ.get('GRADER_LAN_ALLOW', '').split(',') if ip.strip()}
+ALLOW_PUBLIC = os.environ.get('GRADER_ALLOW_PUBLIC', '').lower() in ('1', 'true', 'yes')
+
+
+def client_allowed(ip, listening_all, allow=None, allow_public=False):
+    """监听 0.0.0.0 时只接受私有网段（或显式白名单）客户端。
+
+    为什么需要：开局域网后服务对整张网卡可达，若学校网络做了端口映射/公网 IP，
+    等于把「学生成绩 + 无速率限制的登录口令」暴露到互联网。默认只放行 RFC1918/回环，
+    公网场景由运维显式提供白名单或 GRADER_ALLOW_PUBLIC=1。
+    """
+    if not listening_all or allow_public:
+        return True
+    allow = allow or set()
+    if ip in allow:
+        return True
+    try:
+        return ipaddress.ip_address(ip).is_private
+    except ValueError:
+        return False
+
 
 def resolve_host():
     """监听地址决策：环境变量显式指定 > 设置里的 lan.enabled > 默认仅本机"""
@@ -594,6 +621,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return False
         return True
 
+    def _lan_scope_ok(self):
+        """开局域网监听时把非私有网段客户端挡在门外（403），本机监听不限制。"""
+        ip = (self.client_address or ('', 0))[0]
+        if client_allowed(ip, CURRENT_HOST == '0.0.0.0', LAN_ALLOW, ALLOW_PUBLIC):
+            return True
+        self._send_json({
+            'error': '仅允许局域网（私有网段）访问；如需公网访问，请设置 GRADER_LAN_ALLOW 白名单',
+        }, 403)
+        return False
+
     def _read_body(self):
         length = int(self.headers.get('Content-Length', 0) or 0)
         return self.rfile.read(length) if length else b''
@@ -606,6 +643,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- 路由 ----
     def do_GET(self):
+        if not self._lan_scope_ok():
+            return
         path = urllib.parse.urlparse(self.path).path
         if path in ('/', '/index.html'):
             self._send_file(os.path.join(APP_ROOT, 'index.html'))
@@ -615,6 +654,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._serve_static(path)
 
     def do_POST(self):
+        if not self._lan_scope_ok():
+            return
         path = urllib.parse.urlparse(self.path).path
         if path == '/api/session':
             self._login()
@@ -665,6 +706,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._send_json({'error': 'Not Found'}, 404)
 
     def do_DELETE(self):
+        if not self._lan_scope_ok():
+            return
         path = urllib.parse.urlparse(self.path).path
         if path == '/api/session':
             cookie = self.headers.get('Cookie') or ''
@@ -740,7 +783,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with _sessions_lock:
             _sessions.add(token)
         self._send_json(
-            {'signedIn': True},
+            {'signedIn': True, 'weakPassword': bool(was_default)},
             200,
             {'Set-Cookie': SESSION_COOKIE + '=' + token + '; HttpOnly; Path=/; SameSite=Strict'},
         )
