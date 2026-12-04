@@ -52,6 +52,7 @@ dist-electron/
 dist-desktop/
 dist-desktop.old-*/
 dist-exe*/
+dist-build-*/
 dist-installer/
 runtime/
 *.asar
