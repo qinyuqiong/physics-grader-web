@@ -954,6 +954,19 @@
     var cloud = $('#loginCloud'), local = $('#loginLocal')
     cloud.classList.toggle('hidden', state.mode !== 'cloud')
     local.classList.toggle('hidden', state.mode !== 'selfhost')
+    // 自部署：先问服务端是否已设过口令，未设过就显示「首次设置」而不是登录框
+    var auth = state.adapters && state.adapters.auth
+    if (state.mode === 'selfhost' && auth && auth.setupState) {
+      auth.setupState().then(function (s) {
+        var needSetup = !!(s && s.initialized === false)
+        $('#loginSetup').classList.toggle('hidden', !needSetup)
+        $('#loginForm').classList.toggle('hidden', needSetup)
+        if (needSetup) { var el = $('#setupPwd'); if (el) el.focus() }
+      }).catch(function () {
+        // 取不到状态（服务异常/旧版本）→ 按已初始化处理，保证还能尝试登录
+        $('#loginForm').classList.remove('hidden')
+      })
+    }
   }
 
   function afterLogin(user) {
@@ -993,16 +1006,37 @@
     $('#btnWbLogin').onclick = function () {
       state.adapters.auth.signInWithWorkbuddy().catch(function (e) { showErr('#loginErr', e.message) })
     }
-    // 本地：口令
+    // 本地：首次设置口令（未初始化时显示）
+    var btnSetup = $('#btnSetupPwd')
+    if (btnSetup) {
+      btnSetup.onclick = function () {
+        var p1 = $('#setupPwd').value
+        var p2 = $('#setupPwd2').value
+        showErr('#setupErr', '')
+        if (p1.length < 8) { showErr('#setupErr', '口令至少 8 位'); return }
+        if (p1 !== p2) { showErr('#setupErr', '两次输入不一致'); return }
+        btnSetup.disabled = true
+        btnSetup.textContent = '设置中…'
+        state.adapters.auth.setupPassword(p1).then(function (r) {
+          toast('口令已设置')
+          return afterLogin(r)
+        }).catch(function (e) {
+          showErr('#setupErr', e.message)
+        }).then(function () {
+          btnSetup.disabled = false
+          btnSetup.textContent = '设置并进入'
+        })
+      }
+    }
+    // 本地：口令登录
     $('#btnPwdLogin').onclick = function () {
       showErr('#loginErr', '')
-      state.adapters.auth.signInWithPassword($('#password').value).then(function (r) {
-        if (r && r.weakPassword) {
-          // 弱口令提示：不影响本机使用，但开局域网前必须改（服务端 canEnable 也会拦）
-          toast('当前仍是出厂默认口令，请到「设置」改为自己的口令（否则无法开启局域网访问）')
-        }
-        return afterLogin(r)
-      }).catch(function (e) { showErr('#loginErr', e.message) })
+      state.adapters.auth.signInWithPassword($('#password').value)
+        .then(afterLogin)
+        .catch(function (e) {
+          if (e && e.setupRequired) { showLogin(); return }
+          showErr('#loginErr', e.message)
+        })
     }
     $('#btnLogout').onclick = function () {
       state.adapters.auth.signOut().then(showLogin).catch(function () { showLogin() })

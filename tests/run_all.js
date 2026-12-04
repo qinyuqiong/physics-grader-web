@@ -674,6 +674,29 @@ test('窄屏断点覆盖 iPad 竖屏（768px）', () => {
   has(CSS_ONE, 'max-width:820px', '断点仍是 720px，768 平板会走桌面布局')
 })
 
+/* ================= 首次设置口令（无出厂口令） ================= */
+section('首次设置口令')
+
+test('登录页含「首次设置」区块，且登录框单独成块', () => {
+  for (const id of ['loginSetup', 'setupPwd', 'setupPwd2', 'btnSetupPwd', 'setupErr', 'loginForm']) {
+    has(HTML_SRC, 'id="' + id + '"', '缺少 #' + id)
+    has(APP_SRC, "'#" + id + "'", 'app.js 未引用 #' + id)
+  }
+})
+
+test('前端启动时按服务端状态决定显示设置还是登录', () => {
+  has(APP_SRC, 'setupState', '缺少查询初始化状态的调用')
+  has(APP_SRC, 'setupPassword', '缺少首次设置口令的调用')
+  assert.ok(/needSetup/.test(APP_SRC), '缺少按 initialized 切换界面的分支')
+})
+
+test('设置页不再回显出厂口令（无默认值可复制）', () => {
+  const src = fsMod.readFileSync(path.join(ROOT, 'views', 'settings.js'), 'utf8')
+  assert.ok(src.indexOf('pwdDefaultValue') === -1, '仍在渲染出厂口令值')
+  assert.ok(src.indexOf('btnCopyPwd') === -1, '仍保留「复制口令」按钮')
+  has(src, 'initialized', '设置页未使用 initialized 状态')
+})
+
 /* ================= ui/qr.js（二维码 SVG） ================= */
 section('ui/qr.js（二维码）')
 const qrMod = require(path.join(ROOT, 'ui', 'qr.js'))

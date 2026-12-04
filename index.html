@@ -41,11 +41,24 @@
       <button id="btnWbLogin" class="btn" type="button">使用 WorkBuddy 登录</button>
     </div>
     <div id="loginLocal" class="hidden">
-      <p class="muted">自部署模式：输入服务端口令登录（环境变量 <code>GRADER_PASSWORD</code>）。</p>
-      <label>口令</label>
-      <div class="row">
-        <input type="password" id="password" placeholder="登录口令" style="max-width:240px">
-        <button id="btnPwdLogin" class="btn btn-primary" type="button">登录</button>
+      <div id="loginSetup" class="hidden">
+        <p class="muted">首次使用：请设置登录口令（至少 8 位）。口令只以哈希保存在本机数据目录，不回显。</p>
+        <label>设置口令</label>
+        <input type="password" id="setupPwd" placeholder="至少 8 位" autocomplete="new-password" style="max-width:240px">
+        <label>再输入一次</label>
+        <input type="password" id="setupPwd2" placeholder="再次输入" autocomplete="new-password" style="max-width:240px">
+        <div class="row" style="margin-top:10px">
+          <button id="btnSetupPwd" class="btn btn-primary" type="button">设置并进入</button>
+        </div>
+        <p id="setupErr" class="muted hidden" style="color:#b91c1c"></p>
+      </div>
+      <div id="loginForm" class="hidden">
+        <p class="muted">输入登录口令。</p>
+        <label>口令</label>
+        <div class="row">
+          <input type="password" id="password" placeholder="登录口令" style="max-width:240px">
+          <button id="btnPwdLogin" class="btn btn-primary" type="button">登录</button>
+        </div>
       </div>
     </div>
     <p id="loginErr" class="muted hidden" style="color:#b91c1c;margin-top:10px"></p>

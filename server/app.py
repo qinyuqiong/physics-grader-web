@@ -11,12 +11,12 @@ physics-grader-web/server/app.py — 自部署模式单端口服务（纯标准�
   5. /api/llm/*          OpenAI 兼容 LLM 代理（SSE 流式转发，Key 只在服务端环境变量）
 
 运行：
-  GRADER_PASSWORD=你的口令 python server/app.py            # 默认 127.0.0.1:8731（开局域网后 0.0.0.0）
+  python server/app.py                                      # 首次打开网页设置口令；默认 127.0.0.1:8731
   GRADER_PASSWORD=x OPENAI_BASE=https://api.openai.com/v1 OPENAI_API_KEY=sk-... python server/app.py
   PORT=3000 python server/app.py                            # sites 沙箱部署时由平台注入 PORT
 
 环境变量：
-  GRADER_PASSWORD  登录口令（缺省 local-grading，启动会告警；生产必须设置）
+  GRADER_PASSWORD  可选：运维显式指定登录口令（缺省无口令，首次启动在网页里自行设置）
   OPENAI_BASE      OpenAI 兼容端点（缺省 https://api.openai.com/v1）
   OPENAI_API_KEY   LLM Key（缺省空 → /api/llm/models 返回空列表，判分不可用）
   OPENAI_MODEL     模型 ID（缺省 gpt-4o-mini）
@@ -47,9 +47,11 @@ DB_PATH = os.path.join(DATA_DIR, 'app.db')
 SETTINGS_PATH = os.path.join(DATA_DIR, 'settings.json')
 
 PORT = int(os.environ.get('PORT', '8731'))
-# 出厂默认口令：写死在源码里，等于公开。任何对外暴露前必须改掉（见 /api/lan 的 canEnable 判定）
-DEFAULT_PASSWORD = 'local-grading'
-GRADER_PASSWORD = os.environ.get('GRADER_PASSWORD', DEFAULT_PASSWORD)
+# 无出厂口令：首次启动必须在登录页由使用者自行设置（存 PBKDF2 哈希）。
+# 源码里写死的默认口令等于公开——任何拿到安装包的人都能进来。
+# GRADER_PASSWORD 仅保留给运维显式指定口令（学校服务器 / 容器部署），优先级低于用户自设值。
+GRADER_PASSWORD = os.environ.get('GRADER_PASSWORD', '')
+PASSWORD_MIN_LENGTH = 8
 OPENAI_BASE = os.environ.get('OPENAI_BASE', 'https://api.openai.com/v1').rstrip('/')
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 OPENAI_MODEL = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini')
@@ -178,10 +180,10 @@ def validate_settings_patch(patch):
         elif len(k) > 200:
             errors.append({'field': 'llm.apiKey', 'msg': 'API Key 过长'})
     lan = p.get('lan') or {}
-    if lan.get('enabled') is True and using_default_password():
+    if lan.get('enabled') is True and not initialized():
         errors.append({'field': 'lan.enabled',
-                       'msg': '请先设置自己的登录口令再开启局域网访问：'
-                              '默认口令写在源码里，任何拿到安装包的人都能进'})
+                       'msg': '请先在登录页设置登录口令，再开启局域网访问：'
+                              '未设口令时任何人都能进入'})
     for field, lo, hi in (('concurrency', 1, 8), ('maxRetries', 0, 5), ('baseDelayMs', 100, 10000)):
         v = gr.get(field)
         if v is None or v == '':
@@ -299,43 +301,42 @@ def stored_password_hash():
 
 
 def verify_password(password):
-    """返回 (是否通过, 是否仍在使用默认口令)。
-    设置文件里有哈希就比哈希；没有则回落到环境变量/默认口令（兼容既有部署）。"""
+    """校验口令，返回 True/False。
+
+    优先级：设置文件里的 PBKDF2 哈希（用户自设）> 环境变量 GRADER_PASSWORD（运维指定）。
+    两者都不存在 → 一律拒绝（此时应走 /api/setup 首次设置）。
+    """
     stored = stored_password_hash()
     if stored:
         try:
             algo, salt, want = stored.split('$')
         except ValueError:
-            return False, False
+            return False
         if algo != 'pbkdf2':
-            return False, False
+            return False
         got = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'),
                                   salt.encode('utf-8'), PASSWORD_ITERATIONS)
-        return secrets.compare_digest(got.hex(), want), False
-    ok = secrets.compare_digest(str(password), str(GRADER_PASSWORD))
-    return ok, (GRADER_PASSWORD == DEFAULT_PASSWORD)
+        return secrets.compare_digest(got.hex(), want)
+    if GRADER_PASSWORD:
+        return secrets.compare_digest(str(password), str(GRADER_PASSWORD))
+    return False
 
 
-def using_default_password():
-    """当前生效口令是否仍是出厂默认（决定能否开启局域网访问）"""
-    if stored_password_hash():
-        return False
-    return GRADER_PASSWORD == DEFAULT_PASSWORD
+def initialized():
+    """是否已具备登录口令（用户自设哈希，或运维显式给定的环境变量）。
+
+    未初始化时：登录接口返回 409 setupRequired，前端显示「首次设置口令」，
+    局域网开关也不可开启（canEnable 依赖本函数）。
+    """
+    return bool(stored_password_hash()) or bool(GRADER_PASSWORD)
 
 
 def password_view():
-    """口令对外状态：只说明「是不是出厂默认」，自定义口令永不回显。
-
-    出厂默认值来源于源码常量，安装包内亦为明文，任何拿到包的人都能读到，
-    因此回显它不增加泄露面；而「忘了口令又查不到」会把人挡在门外，
-    所以默认态直接给出该值。自定义（含环境变量覆盖）一律只报状态。
-    """
-    is_default = using_default_password()
+    """口令对外状态（不含任何口令值，也无出厂值可回显）。"""
     return {
-        'isDefault': is_default,
-        'value': DEFAULT_PASSWORD if is_default else '',
-        'source': 'default' if is_default else 'custom',
-        'minLength': 8,
+        'initialized': initialized(),
+        'source': 'settings' if stored_password_hash() else ('env' if GRADER_PASSWORD else 'none'),
+        'minLength': PASSWORD_MIN_LENGTH,
     }
 
 
@@ -416,9 +417,8 @@ def lan_view():
         'url': ('http://%s:%d/' % (ip, PORT)) if (enabled and ip) else '',
         'listening': CURRENT_HOST,
         'needRestart': need_restart,
-        'canEnable': not using_default_password(),
-        'reason': '' if not using_default_password() else
-                  '当前仍是出厂默认口令，任何拿到安装包的人都知道；请先设置自己的登录口令',
+        'canEnable': initialized(),
+        'reason': '' if initialized() else '尚未设置登录口令：请先在登录页设置自己的口令，再开启局域网访问',
     }
 
 
@@ -659,6 +659,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == '/api/session':
             self._login()
+        elif path == '/api/setup':
+            self._setup_password()
         elif path == '/api/auth/password':
             if not self._require_session():
                 return
@@ -725,6 +727,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _route_api_get(self, path):
         if path == '/api/session':
             return self._send_json({'signedIn': self._session_ok()})
+        if path == '/api/setup/state':
+            return self._setup_state()
         if not self._require_session():
             return
         if path == '/api/db/tasks':
@@ -775,15 +779,55 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- 会话 ----
     def _login(self):
+        if not initialized():
+            # 未设置口令时不允许任何口令登录（没有出厂值可试）
+            return self._send_json({'error': '尚未设置登录口令，请先设置', 'setupRequired': True}, 409)
         body = self._json_body() or {}
-        ok, was_default = verify_password(body.get('password'))
-        if not ok:
+        if not verify_password(body.get('password')):
             return self._send_json({'error': '口令错误'}, 401)
         token = uuid.uuid4().hex
         with _sessions_lock:
             _sessions.add(token)
         self._send_json(
-            {'signedIn': True, 'weakPassword': bool(was_default)},
+            {'signedIn': True},
+            200,
+            {'Set-Cookie': SESSION_COOKIE + '=' + token + '; HttpOnly; Path=/; SameSite=Strict'},
+        )
+
+    # ---- 首次设置口令 ----
+    def _setup_state(self):
+        self._send_json({'initialized': initialized(), 'minLength': PASSWORD_MIN_LENGTH})
+
+    def _setup_password(self):
+        """首次设置登录口令：仅在未初始化时可用，且仅本机可调用。
+
+        限制本机的原因：监听 0.0.0.0 的极端部署下，若同网段他人先到达，
+        就能抢先设置口令把真正的使用者锁在门外。
+        """
+        if initialized():
+            return self._send_json({'error': '口令已设置，请直接登录'}, 403)
+        ip = (self.client_address or ('', 0))[0]
+        try:
+            is_local = ipaddress.ip_address(ip).is_loopback
+        except ValueError:
+            is_local = False
+        if not is_local:
+            return self._send_json({'error': '首次设置口令只允许在本机进行'}, 403)
+        body = self._json_body() or {}
+        pw = str(body.get('password') or '')
+        if len(pw) < PASSWORD_MIN_LENGTH:
+            return self._send_json({'error': '口令至少 %d 位' % PASSWORD_MIN_LENGTH}, 400)
+        cur = load_settings()
+        nxt = dict(cur)
+        auth = dict(cur.get('auth') or {})
+        auth['passwordHash'] = hash_password(pw)
+        nxt['auth'] = auth
+        save_settings(nxt)
+        token = uuid.uuid4().hex
+        with _sessions_lock:
+            _sessions.add(token)
+        self._send_json(
+            {'ok': True, 'initialized': True},
             200,
             {'Set-Cookie': SESSION_COOKIE + '=' + token + '; HttpOnly; Path=/; SameSite=Strict'},
         )
@@ -968,13 +1012,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self._json_body() or {}
         old = body.get('oldPassword') or ''
         new = body.get('newPassword') or ''
-        ok, _ = verify_password(old)
-        if not ok:
+        if not verify_password(old):
             return self._send_json({'error': '当前口令不正确'}, 401)
-        if len(str(new)) < 8:
-            return self._send_json({'error': '新口令至少 8 位'}, 400)
-        if str(new) == DEFAULT_PASSWORD:
-            return self._send_json({'error': '不能使用出厂默认口令'}, 400)
+        if len(str(new)) < PASSWORD_MIN_LENGTH:
+            return self._send_json({'error': '新口令至少 %d 位' % PASSWORD_MIN_LENGTH}, 400)
         cur = load_settings()
         nxt = dict(cur)
         auth = dict(cur.get('auth') or {})
@@ -1055,8 +1096,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main():
     init_storage()
-    if GRADER_PASSWORD == 'local-grading':
-        print('[警告] 正在使用默认口令 local-grading，生产环境请设置环境变量 GRADER_PASSWORD')
+    if not initialized():
+        print('[提示] 尚未设置登录口令：首次打开网页时按提示设置（仅限本机操作）')
+    elif GRADER_PASSWORD and not stored_password_hash():
+        print('[提示] 登录口令来自环境变量 GRADER_PASSWORD')
     eff = effective_llm()
     if not eff['apiKey']:
         print('[提示] 未配置 API Key：上传/任务可用，AI 判分不可用（可在网页「设置」页填写）')

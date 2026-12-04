@@ -19,6 +19,7 @@ window.LocalAdapters = function () {
         const j = await res.json()
         if (j && j.error) { err.message = j.error; msg = j.error }
         if (j && j.errors) err.errors = j.errors // 字段级错误（设置页用）
+        if (j && j.setupRequired) err.setupRequired = true // 未设口令：前端切到设置界面
       } catch (e) { /* ignore */ }
       throw err
     }
@@ -43,8 +44,19 @@ window.LocalAdapters = function () {
         body: JSON.stringify({ password }),
       })
       if (!j.signedIn) throw new Error(j.error || '口令错误')
-      // weakPassword：仍是出厂默认口令（前端据此提示，不影响本机使用）
-      return { user: { id: 'local', name: '本地教师' }, weakPassword: !!j.weakPassword }
+      return { user: { id: 'local', name: '本地教师' } }
+    },
+    /** 首次设置口令前先查状态：未初始化时前端显示「设置口令」而不是登录框 */
+    async setupState() { return apiJson('/api/setup/state') },
+    /** 首次设置口令（成功后服务端直接下发会话，无需再登录） */
+    async setupPassword(password) {
+      const j = await apiJson('/api/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      })
+      if (!j.ok) throw new Error(j.error || '设置口令失败')
+      return { user: { id: 'local', name: '本地教师' } }
     },
     async restoreAuth() { return auth.getSession() },
     async signOut() { await apiJson('/api/session', { method: 'DELETE' }) },

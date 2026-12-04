@@ -32,7 +32,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(HERE)
 SERVER = os.path.join(APP, 'server', 'app.py')
 
-DEFAULT_PW = 'local-grading'          # 与服务端 DEFAULT_PASSWORD 一致
+LEGACY_PW = 'local-grading'           # 旧版出厂口令：新版必须失效（无出厂口令）
+INIT_PW = 'setup-pass-8891'           # 首次设置流程里使用的口令
 CUSTOM_PW = 'lan-test-pass-8891'
 NEW_PW = 'lan-test-pass-9922'
 
@@ -108,6 +109,10 @@ class Server(object):
     def login(self, password):
         return self.req('POST', '/api/session', {'password': password})
 
+    def setup(self, password):
+        """首次设置口令（未初始化实例用；成功服务端直接下发会话）"""
+        return self.req('POST', '/api/setup', {'password': password})
+
     def settings_path(self):
         return os.path.join(self.tmp, 'settings.json')
 
@@ -176,49 +181,75 @@ class CustomPasswordTest(unittest.TestCase):
         self.assertFalse(lan['needRestart'], '关闭后监听已一致，不该提示重启')
 
 
-class DefaultPasswordTest(unittest.TestCase):
-    """仍是出厂默认口令：不允许开启局域网访问"""
+class FirstRunSetupTest(unittest.TestCase):
+    """首次运行：没有出厂口令，必须由使用者自行设置后才能登录、才能开局域网
 
-    @classmethod
-    def setUpClass(cls):
-        cls.srv = Server(password=None)          # 不传，走服务端默认
-        assert cls.srv.wait(), '服务未在超时内就绪'
-        st, _ = cls.srv.login(DEFAULT_PW)
-        assert st == 200, '默认口令登录失败：%s' % st
+    每个用例独立起一个实例：首个用例会把实例「初始化」，共用实例会让断言依赖执行顺序。
+    """
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.srv.stop()
+    def setUp(self):
+        self.srv = Server(password=None)          # 既无哈希，也无环境变量
+        assert self.srv.wait(), '服务未在超时内就绪'
 
-    def test_cannot_enable_with_default_password(self):
-        st, j = self.srv.req('GET', '/api/lan')
-        self.assertFalse(j['canEnable'], '默认口令下不应允许开启局域网访问')
-        self.assertTrue(j['reason'], '应给出可读原因')
+    def tearDown(self):
+        self.srv.stop()
 
-    def test_password_state_exposes_default_value(self):
-        """默认态：设置页要能看到出厂口令，否则「忘了口令」只能来问人。
-        该值来自源码常量、安装包内本就是明文，回显不增加泄露面。"""
-        st, j = self.srv.req('GET', '/api/settings')
-        pwd = j.get('password') or {}
-        self.assertTrue(pwd.get('isDefault'), json.dumps(pwd, ensure_ascii=False))
-        self.assertEqual(pwd.get('value'), DEFAULT_PW, '默认态应回显出厂值')
-        self.assertEqual(pwd.get('source'), 'default')
+    def test_setup_state_reports_uninitialized(self):
+        st, j = self.srv.req('GET', '/api/setup/state', anon=True)
+        self.assertEqual(st, 200)
+        self.assertFalse(j.get('initialized'), json.dumps(j, ensure_ascii=False))
+        self.assertEqual(j.get('minLength'), 8)
+        self.assertNotIn('value', j, '状态接口不得返回任何口令值')
 
-    def test_enable_rejected(self):
-        st, j = self.srv.req('PUT', '/api/settings', {'lan': {'enabled': True}})
-        self.assertEqual(st, 400, '默认口令下开启应被拒绝')
-        fields = [e.get('field') for e in j.get('errors', [])]
-        self.assertIn('lan.enabled', fields)
+    def test_login_rejected_before_setup(self):
+        st, j = self.srv.login(LEGACY_PW)
+        self.assertEqual(st, 409, '未设口令时任何口令都不该登录成功（含旧版出厂口令）')
+        self.assertTrue(j.get('setupRequired'), '应提示前端切到「首次设置」')
+
+    def test_setup_flow_then_login(self):
+        srv = self.srv
+        st, _ = srv.setup('123')
+        self.assertEqual(st, 400, '过短口令应拒绝')
+
+        st, j = srv.setup(INIT_PW)
+        self.assertEqual(st, 200, json.dumps(j, ensure_ascii=False)[:200])
+        self.assertTrue(j.get('initialized'))
+
+        st, view = srv.req('GET', '/api/settings')
+        pwd = view.get('password') or {}
+        self.assertTrue(pwd.get('initialized'))
+        self.assertEqual(pwd.get('source'), 'settings')
+        self.assertNotIn('value', pwd, '口令值不得回显')
+
+        st, _ = srv.login(INIT_PW)
+        self.assertEqual(st, 200, '设置后应能用自己设的口令登录')
+        st, _ = srv.login(LEGACY_PW)
+        self.assertEqual(st, 401, '旧版出厂口令必须失效')
+
+        st, lan = srv.req('GET', '/api/lan')
+        self.assertTrue(lan['canEnable'], '设置口令后应允许开启局域网访问')
+
+        path = srv.settings_path()
+        with open(path, encoding='utf-8') as f:
+            raw = f.read()
+        self.assertNotIn(INIT_PW, raw, 'settings.json 不得存明文口令')
+        self.assertIn('pbkdf2$', raw, '口令应以 PBKDF2 哈希存储')
+
+    def test_second_setup_forbidden(self):
+        self.assertEqual(self.srv.setup(INIT_PW)[0], 200)
+        st, j = self.srv.setup('another-pass-2026')
+        self.assertEqual(st, 403, '已初始化后不允许再次设置（防抢占）')
+        self.assertIn('已设置', j.get('error', ''))
 
 class ChangePasswordTest(unittest.TestCase):
-    """改口令：校验、哈希存储、改完能否开启局域网（独立实例，不影响上面的默认口令断言）"""
+    """改口令：校验、哈希存储、改完能否开启局域网（独立实例，走首次设置后再改）"""
 
     @classmethod
     def setUpClass(cls):
         cls.srv = Server(password=None)
         assert cls.srv.wait(), '服务未在超时内就绪'
-        st, _ = cls.srv.login(DEFAULT_PW)
-        assert st == 200, '默认口令登录失败：%s' % st
+        st, _ = cls.srv.setup(INIT_PW)
+        assert st == 200, '首次设置口令失败：%s' % st
 
     @classmethod
     def tearDownClass(cls):
@@ -233,33 +264,29 @@ class ChangePasswordTest(unittest.TestCase):
         self.assertEqual(st, 401, '旧口令错误应拒绝')
 
         st, _ = srv.req('POST', '/api/auth/password',
-                        {'oldPassword': DEFAULT_PW, 'newPassword': '123'})
+                        {'oldPassword': INIT_PW, 'newPassword': '123'})
         self.assertEqual(st, 400, '新口令过短应拒绝')
 
-        st, _ = srv.req('POST', '/api/auth/password',
-                        {'oldPassword': DEFAULT_PW, 'newPassword': DEFAULT_PW})
-        self.assertEqual(st, 400, '不允许把口令设回出厂默认值')
-
         st, j = srv.req('POST', '/api/auth/password',
-                        {'oldPassword': DEFAULT_PW, 'newPassword': NEW_PW})
+                        {'oldPassword': INIT_PW, 'newPassword': NEW_PW})
         self.assertEqual(st, 200, json.dumps(j, ensure_ascii=False)[:200])
         self.assertTrue(j.get('ok'))
 
         st, lan = srv.req('GET', '/api/lan')
         self.assertTrue(lan['canEnable'], '改过口令后应允许开启局域网访问')
 
-        # 改完之后必须转为「自定义态」：不再回显任何口令值
+        # 改完之后：只报「已设置」，不回显任何口令值
         st, view = srv.req('GET', '/api/settings')
         pwd = view.get('password') or {}
-        self.assertFalse(pwd.get('isDefault'), '改口令后 isDefault 应为 False')
-        self.assertEqual(pwd.get('value'), '', '自定义口令不得回显')
-        self.assertEqual(pwd.get('source'), 'custom')
+        self.assertTrue(pwd.get('initialized'))
+        self.assertEqual(pwd.get('source'), 'settings')
+        self.assertNotIn('value', pwd, '口令不得回显')
 
         # 新口令可登录
         st, _ = srv.login(NEW_PW)
         self.assertEqual(st, 200, '改完口令后新口令应能登录')
         # 旧口令不再可用
-        st, _ = srv.login(DEFAULT_PW)
+        st, _ = srv.login(INIT_PW)
         self.assertEqual(st, 401, '旧口令应失效')
 
         # 落盘只存哈希
@@ -274,15 +301,15 @@ class ChangePasswordTest(unittest.TestCase):
 
         # 回归：改完口令后再保存任意设置 / 切换局域网开关，不得把 auth 段抹掉。
         # 早期 merge_settings 只重建 llm/grading/lan 三个键，会静清掉口令哈希，
-        # 服务端随即回落到出厂默认口令（用户看到的就是「修改口令没生效」）。
+        # 服务端随即以为「未初始化」（用户看到的就是「口令忽然失效」）。
         st, _ = srv.req('PUT', '/api/settings', {'grading': {'concurrency': 4}})
         self.assertEqual(st, 200, '保存判分参数失败')
         st, _ = srv.req('PUT', '/api/settings', {'lan': {'enabled': True}})
         self.assertEqual(st, 200, '开启局域网访问失败')
 
         st, view = srv.req('GET', '/api/settings')
-        self.assertFalse((view.get('password') or {}).get('isDefault'),
-                         '保存设置 / 开关局域网后口令被重置为出厂默认')
+        self.assertTrue((view.get('password') or {}).get('initialized'),
+                        '保存设置 / 开关局域网后口令状态被重置')
         with open(path, encoding='utf-8') as f:
             data2 = json.load(f)
         self.assertTrue((data2.get('auth') or {}).get('passwordHash'),
@@ -290,8 +317,8 @@ class ChangePasswordTest(unittest.TestCase):
 
         st, _ = srv.login(NEW_PW)
         self.assertEqual(st, 200, '保存设置后新口令仍应可登录')
-        st, _ = srv.login(DEFAULT_PW)
-        self.assertEqual(st, 401, '保存设置后出厂默认口令仍应失效')
+        st, _ = srv.login(INIT_PW)
+        self.assertEqual(st, 401, '保存设置后旧口令仍应失效')
 
 
 class ClientScopeTest(unittest.TestCase):
