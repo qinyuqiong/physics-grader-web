@@ -43,7 +43,8 @@ window.LocalAdapters = function () {
         body: JSON.stringify({ password }),
       })
       if (!j.signedIn) throw new Error(j.error || '口令错误')
-      return { user: { id: 'local', name: '本地教师' } }
+      // weakPassword：仍是出厂默认口令（前端据此提示，不影响本机使用）
+      return { user: { id: 'local', name: '本地教师' }, weakPassword: !!j.weakPassword }
     },
     async restoreAuth() { return auth.getSession() },
     async signOut() { await apiJson('/api/session', { method: 'DELETE' }) },

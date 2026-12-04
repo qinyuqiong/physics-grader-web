@@ -294,5 +294,47 @@ class ChangePasswordTest(unittest.TestCase):
         self.assertEqual(st, 401, '保存设置后出厂默认口令仍应失效')
 
 
+class ClientScopeTest(unittest.TestCase):
+    """局域网客户端网段限制（防把服务误暴露到公网）
+
+    规则：监听 0.0.0.0 时只放行私有网段（RFC1918 + 回环 + 链路本地）；
+    白名单命中最优先；GRADER_ALLOW_PUBLIC=1 可整体关闭限制（公网部署自担风险）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        # 用临时数据目录导入，避免读到本机真实 data/
+        cls._tmp = tempfile.mkdtemp(prefix='grader-scope-')
+        os.environ['GRADER_DATA_DIR'] = cls._tmp
+        spec = importlib.util.spec_from_file_location('grader_app_scope', SERVER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls.app = mod
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._tmp, ignore_errors=True)
+
+    def test_private_ranges_allowed(self):
+        for ip in ('192.168.1.9', '10.1.2.3', '172.16.5.4', '127.0.0.1'):
+            self.assertTrue(self.app.client_allowed(ip, True), ip + ' 应放行')
+
+    def test_public_blocked(self):
+        self.assertFalse(self.app.client_allowed('8.8.8.8', True))
+        self.assertFalse(self.app.client_allowed('2001:4860:4860::8888', True))
+
+    def test_localhost_listening_not_restricted(self):
+        # 只听 127.0.0.1 时无需限制（连接必然来自本机）
+        self.assertTrue(self.app.client_allowed('8.8.8.8', False))
+
+    def test_whitelist_and_explicit_public(self):
+        self.assertTrue(self.app.client_allowed('8.8.8.8', True, {'8.8.8.8'}))
+        self.assertTrue(self.app.client_allowed('8.8.8.8', True, set(), True))
+
+    def test_invalid_ip_blocked(self):
+        self.assertFalse(self.app.client_allowed('not-an-ip', True))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

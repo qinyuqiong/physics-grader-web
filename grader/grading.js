@@ -171,11 +171,19 @@
       graded_at: nowIso,
     }
     const recognized = result.name && String(result.name).trim() && String(result.name).trim() !== '(待识别)'
-    if (recognized && !student.name) {
-      patch.name = String(result.name).trim()
-    }
-    if (result.nameConfidence === 'high' || result.nameConfidence === 'low') {
-      patch.name_confidence = result.nameConfidence
+    const hasTeacherName = !!(student && student.name && String(student.name).trim())
+    // 教师已录姓名 = 权威值：既不覆盖姓名，也不能被模型的 low 结论标成「姓名待确认」
+    // （既有缺陷 D1：教师填了姓名，判分后仍出现「姓名待确认」徽标）。
+    // 顺带治愈历史数据：此前被误标 low 的学生，重判后置信度回到 high。
+    if (hasTeacherName) {
+      patch.name_confidence = 'high'
+    } else {
+      if (recognized) {
+        patch.name = String(result.name).trim()
+      }
+      if (result.nameConfidence === 'high' || result.nameConfidence === 'low') {
+        patch.name_confidence = result.nameConfidence
+      }
     }
     return patch
   }
