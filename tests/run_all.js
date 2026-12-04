@@ -205,6 +205,33 @@ test('parseLlmJson 容忍前后杂音', () => {
 test('parseLlmJson 无 JSON 对象时抛错', () => {
   assert.throws(() => validate.parseLlmJson('完全没有 JSON'))
 })
+test('parseLlmJson 容忍 JSON 后带右括号的说明文字', () => {
+  // 实测失败样本：JSON 之后又出现 '}'，旧实现 first-{-to-last-} 切片会带进尾巴
+  const txt = '{"a":1}\n说明：若学生写了 } 则按未作答处理'
+  assert.deepStrictEqual(validate.parseLlmJson(txt), { a: 1 })
+})
+test('parseLlmJson 容忍字符串内的花括号与转义引号', () => {
+  const txt = '{"comment":"答案是 {x} 集合，写 \\"对\\" 即可","score":1}'
+  assert.strictEqual(validate.parseLlmJson(txt).score, 1)
+})
+test('normalizeResult 用逐题得分和纠正模型自加总分', () => {
+  const bad = { ...GOOD_RESULT, score: 3 }
+  const r = validate.normalizeResult(bad, { expectedTotal: 4 })
+  assert.strictEqual(r.score, 2)
+  assert.strictEqual(r.modelScore, 3)
+  assert.strictEqual(validate.validateGradingResult(r, { expectedQuestions: [1, 2], expectedTotal: 4 }).ok, true)
+})
+test('normalizeResult 缺 score 时按逐题和补齐', () => {
+  const bad = { ...GOOD_RESULT }
+  delete bad.score
+  assert.strictEqual(validate.normalizeResult(bad, {}).score, 2)
+})
+test('normalizeResult 满分以任务期望为准', () => {
+  const bad = { ...GOOD_RESULT, totalScore: 5 }
+  const r = validate.normalizeResult(bad, { expectedTotal: 4 })
+  assert.strictEqual(r.totalScore, 4)
+  assert.strictEqual(r.modelTotalScore, 5)
+})
 
 /* ================= 4. prompt.js ================= */
 section('grader/prompt.js')

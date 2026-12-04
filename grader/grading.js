@@ -129,7 +129,10 @@
         { model, messages: buildGradingMessages(promptMod, images) },
         ctx.onDelta
       )
-      return validateMod.parseLlmJson(text)
+      // 先归一化再交给 worker 校验：总分以逐题求和为准（模型自加不可靠），
+      // 满分以任务期望为准；避免模型算错总分就让整批判分失败。
+      const parsed = validateMod.parseLlmJson(text)
+      return validateMod.normalizeResult(parsed, { expectedTotal: ctx.expectedTotal })
     }
   }
 
