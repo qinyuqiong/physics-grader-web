@@ -963,6 +963,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'model': body.get('model') or eff['model'],
             'messages': body.get('messages') or [],
             'stream': True,
+            # 推理模型的 reasoning_content 计入 completion 预算，必须给足上限，
+            # 否则正文 JSON 可能被推理内容挤空（finish_reason=length、content=""）。
+            'max_tokens': int(body.get('max_tokens') or 8000),
         }
         if body.get('response_format'):
             payload['response_format'] = body['response_format']

@@ -6,6 +6,9 @@
  */
 window.LocalAdapters = function () {
   const base = (window.APP_CONFIG && window.APP_CONFIG.selfhost && window.APP_CONFIG.selfhost.apiBase) || ''
+  // 推理模型（如 deepseek-flash）的 reasoning_content 也计入 completion 预算，
+  // 不显式给上限时正文可能被推理内容挤空（finish_reason=length、content=""）。
+  const DEFAULT_MAX_TOKENS = 8000
 
   async function api(path, opts) {
     const res = await fetch(base + path, Object.assign({ credentials: 'include' }, opts))
@@ -81,11 +84,17 @@ window.LocalAdapters = function () {
       const j = await apiJson('/api/llm/models')
       return j.models || []
     },
-    async chatStream({ model, messages, responseFormat }, onDelta) {
+    async chatStream({ model, messages, responseFormat, maxTokens }, onDelta) {
       const res = await api('/api/llm/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages, response_format: responseFormat, stream: true }),
+        body: JSON.stringify({
+          model,
+          messages,
+          response_format: responseFormat,
+          max_tokens: maxTokens || DEFAULT_MAX_TOKENS,
+          stream: true,
+        }),
       })
       const reader = res.body.getReader()
       const decoder = new TextDecoder()

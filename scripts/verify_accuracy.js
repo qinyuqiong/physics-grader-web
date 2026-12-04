@@ -62,10 +62,13 @@ const CONCURRENCY = Math.max(1, parseInt(args.concurrency || '2', 10))
 const MAX_RETRIES = Math.max(0, parseInt(args['max-retries'] != null ? args['max-retries'] : '1', 10))
 const OUT_DIR = path.resolve(ROOT, String(args['out-dir'] || path.join('data', 'verify')))
 let BASE = String(args.base || process.env.OPENAI_BASE || 'https://api.openai.com/v1').replace(/\/+$/, '')
-const MODEL = String(args.model || process.env.OPENAI_MODEL || 'gpt-4o')
+let MODEL = String(args.model || process.env.OPENAI_MODEL || 'gpt-4o')
+const MAX_TOKENS = Math.max(256, parseInt(args['max-tokens'] || '32768', 10))
+// auto=保留模型推理（默认）；off=关闭推理（thinking:{type:'disabled'}，实测同端点支持）
+const THINKING = args.thinking === 'off' ? 'off' : 'auto'
 
 /* ---------------- Key 解析：参数 → 环境变量 → 应用 settings.json ---------------- */
-function readSettingsKey() {
+function readSettings() {
   const candidates = [
     process.env.APPDATA && path.join(process.env.APPDATA, '物理作业批改', 'settings.json'),
     path.join(ROOT, 'data', 'settings.json'),
@@ -73,17 +76,23 @@ function readSettingsKey() {
   for (const p of candidates) {
     try {
       const j = JSON.parse(fs.readFileSync(p, 'utf8'))
-      const k = (j.llm && j.llm.apiKey) || j.apiKey
-      if (k) return { key: k, from: p }
+      const llm = j.llm || {}
+      const k = llm.apiKey || j.apiKey
+      if (k) return { key: k, base: llm.base, model: llm.model, from: p }
     } catch (e) { /* 无该文件 */ }
   }
   return null
 }
 let API_KEY = args['api-key'] ? String(args['api-key']) : (process.env.OPENAI_API_KEY || '')
 let KEY_SOURCE = API_KEY ? (args['api-key'] ? '参数' : '环境变量') : ''
-if (!API_KEY && !DRY) {
-  const s = readSettingsKey()
-  if (s) { API_KEY = s.key; KEY_SOURCE = s.from }
+if (!DRY) {
+  const s = readSettings()
+  if (!API_KEY && s) { API_KEY = s.key; KEY_SOURCE = s.from }
+  // 端点与模型同样沿用设置页配置，避免默认落到 gpt-4o/openai.com 造成误报
+  if (s) {
+    if (!args.base && !process.env.OPENAI_BASE && s.base) BASE = String(s.base).replace(/\/+$/, '')
+    if (!args.model && !process.env.OPENAI_MODEL && s.model) MODEL = String(s.model)
+  }
 }
 if (DRY) { BASE = 'http://127.0.0.1:8812/v1'; API_KEY = 'mock'; KEY_SOURCE = 'mock（干跑）' }
 
@@ -105,7 +114,10 @@ async function callChat({ model, messages, signal }) {
   const res = await fetch(BASE + '/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + API_KEY },
-    body: JSON.stringify({ model, messages, stream: true, temperature: 0 }),
+    body: JSON.stringify(Object.assign(
+      { model, messages, stream: true, temperature: 0, max_tokens: MAX_TOKENS },
+      THINKING === 'off' ? { thinking: { type: 'disabled' } } : {},
+    )),
     signal,
   })
   if (!res.ok) {
@@ -276,7 +288,7 @@ async function main() {
     path.basename(TASK_DIR || path.dirname(path.dirname(manifest.standardAnswers[0].path)))
 
   console.log('任务：' + taskId)
-  console.log('学生：' + rows.length + ' 人（真值关联 ' + matched + ' 人），本次跑 ' + todo.length + ' 人；并发 ' + CONCURRENCY + '；模型 ' + MODEL)
+  console.log('学生：' + rows.length + ' 人（真值关联 ' + matched + ' 人），本次跑 ' + todo.length + ' 人；并发 ' + CONCURRENCY + '；模型 ' + MODEL + '；预算 ' + MAX_TOKENS + '；推理 ' + THINKING)
 
   const ctxTask = {
     standardAnswerImages: manifest.standardAnswers.map((s) => ({ index: s.index, path: s.path })),
@@ -353,6 +365,8 @@ async function main() {
     taskId,
     dryRun: DRY,
     model: MODEL,
+    maxTokens: MAX_TOKENS,
+    thinking: THINKING,
     keySource: KEY_SOURCE,
     startedAt: new Date(started).toISOString(),
     elapsedSec: Math.round((Date.now() - started) / 100) / 10,
