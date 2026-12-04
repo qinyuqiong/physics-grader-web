@@ -113,24 +113,15 @@
         '</div>'
 
       // 登录口令：改完立即生效，存 PBKDF2 哈希不存明文
-      // 状态行：默认态直接给出出厂值（源码里就是明文，包内可读），
-      // 避免「忘了口令又查不到」被挡在登录页外；自定义态只报状态、不回显。
+      // 无出厂口令：首次使用由使用者自己设置，之后只显示「已设置」状态，不回显任何值。
       const pw = view.password || {}
-      const pwState = pw.isDefault
-        ? '<div class="pwd-state is-default">' +
-            '<div class="pwd-line">' +
-              '<span class="pwd-label">当前使用出厂默认口令</span>' +
-              '<code class="mono pwd-value" id="pwdDefaultValue">' + h.escapeHtml(pw.value || '') + '</code>' +
-              '<button class="btn btn-sm" id="btnCopyPwd" type="button">复制</button>' +
-            '</div>' +
-            '<p class="muted pwd-note">这个值写在安装包里，任何拿到安装包的人都能看到；' +
-            '开放局域网或给其他老师使用前，请在下方改成自己的。</p>' +
-          '</div>'
-        : '<div class="pwd-state is-custom">' +
-            '<b>已自定义口令</b>' +
-            '<p class="muted pwd-note">出于安全考虑不回显。忘记时可删除数据目录下的 ' +
-            '<span class="mono">settings.json</span> 恢复出厂默认（同时会清掉接口与判分配置）。</p>' +
-          '</div>'
+      const pwState = '<div class="pwd-state is-custom">' +
+          '<b>' + (pw.initialized ? '已设置登录口令' : '尚未设置登录口令') + '</b>' +
+          '<p class="muted pwd-note">口令以 PBKDF2 哈希保存在数据目录的 <span class="mono">settings.json</span>，' +
+          '不回显。忘记口令时，删除该文件里的 <span class="mono">auth</span> 段后重启，页面会要求重新设置。' +
+          (pw.source === 'env' ? '（当前口令来自环境变量 GRADER_PASSWORD）' : '') +
+          '</p>' +
+        '</div>'
 
       html += '<div class="card" id="pwdCard"><h4>登录口令</h4>' +
         pwState +
@@ -332,7 +323,7 @@
     const lanChk = h.$('#setLanEnabled')
     if (lanChk) {
       lanChk.onchange = function () {
-        // 仍在用出厂默认口令：不静默吞掉，复位并向用户指路
+        // 未设置口令时服务端不允许开局域网（正常流程走不到：未设口令无法登录）
         if (lanChk.getAttribute('data-blocked') === '1') {
           lanChk.checked = false
           h.toast('先设置登录口令，才能开启局域网访问')
@@ -346,8 +337,6 @@
     if (goBtn) goBtn.onclick = goSetPassword
     const copyBtn = h.$('#btnCopyDataDir')
     if (copyBtn) copyBtn.onclick = copyPath
-    const copyPwd = h.$('#btnCopyPwd')
-    if (copyPwd) copyPwd.onclick = function () { copyElementText('#pwdDefaultValue', '口令已复制') }
     const saveBtn = h.$('#btnSaveSettings')
     if (saveBtn) saveBtn.onclick = save
     const resetBtn = h.$('#btnResetSettings')
