@@ -241,10 +241,10 @@ def main():
               json.dumps(j.get('llm', {}))[:120])
         check('设置返回数据目录（备份落点）',
               os.path.abspath(j.get('dataDir', '')) == os.path.abspath(tmp), j.get('dataDir'))
-        # 本实例用 GRADER_PASSWORD 覆盖了出厂默认 → 属于自定义口令，绝不回显
+        # 本实例用 GRADER_PASSWORD 指定口令 → 已初始化，且任何口令值都不回显
         pwd = j.get('password') or {}
-        check('环境变量覆盖口令时不回显值（isDefault=False, value 空）',
-              pwd.get('isDefault') is False and pwd.get('value') == '',
+        check('环境变量指定口令时只报状态不回显（initialized=True, source=env, 无 value）',
+              pwd.get('initialized') is True and pwd.get('source') == 'env' and 'value' not in pwd,
               json.dumps(pwd, ensure_ascii=False))
         check('口令状态带最小长度约束', pwd.get('minLength') == 8, json.dumps(pwd, ensure_ascii=False))
         # 整个响应体不得出现实际生效的口令
