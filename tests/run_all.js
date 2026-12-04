@@ -1291,6 +1291,19 @@ async function runGradingAsyncTests() {
     assert.strictEqual(adapters.st.chatCalls, 0)
   })
 
+  atest('集成：模型未收到图片（空题目+图片无法识别）时给出可诊断错误', async () => {
+    // 实测样本：deepseek-v4-pro 无视觉能力，图片被静默丢弃后的返回
+    const noVision = JSON.stringify({
+      name: '(待识别)', nameConfidence: 'low', questions: [], score: 0, totalScore: 0,
+      summary: '图片无法识别，无法批改该生作业，请重新上传清晰图片。',
+    })
+    const adapters = makeMockAdapters(() => noVision)
+    const deps = grading.createGradingDeps({
+      adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk, model: 'deepseek-v4-pro',
+    })
+    await assert.rejects(() => deps.gradeStudent(GRADE_STUS[0]), /不支持多模态/)
+  })
+
   atest('集成：listModels 为空时抛错（自部署未配 Key）', async () => {
     const adapters = { llm: { async listModels() { return [] }, async chatStream() { return '{}' } } }
     const deps = grading.createGradingDeps({ adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk })

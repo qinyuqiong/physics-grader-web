@@ -54,6 +54,25 @@
     ]
   }
 
+  /**
+   * 校验模型是否真的看到了图片。
+   * 无视觉能力的模型会「静默丢弃」image_url，仍按纯文字作答，返回
+   * {"questions":[],"summary":"图片无法识别，请重新上传…"}；若只报「questions 为空」，
+   * 使用者会以为全班判分失败却查不出原因。依据（2026-12-04 实测）：同端点
+   * deepseek-v4-pro 带图仅 +16 prompt_tokens（图片被丢弃），deepseek-flash 带图 +1021（正常）。
+   */
+  function assertModelSawImages(result, model) {
+    const qs = result && Array.isArray(result.questions) ? result.questions : null
+    if (qs && qs.length) return
+    const hint = String((result && result.summary) || '')
+    if (/图片|图像|看不清|看不到|无法识别|重新上传|no image|image/i.test(hint)) {
+      throw new Error(
+        '模型未收到图片（该模型可能不支持多模态）：请改用支持视觉的模型（当前 "' + model + '"）。' +
+        '模型原话：' + hint.slice(0, 60)
+      )
+    }
+  }
+
   /** 相对路径或与本页同 origin → 同源（自部署 /api/files 需带会话 cookie）；否则跨域（云签名 URL，凭证省略） */
   function isSameOriginUrl(url) {
     if (typeof location === 'undefined') return false
@@ -132,6 +151,7 @@
       // 先归一化再交给 worker 校验：总分以逐题求和为准（模型自加不可靠），
       // 满分以任务期望为准；避免模型算错总分就让整批判分失败。
       const parsed = validateMod.parseLlmJson(text)
+      assertModelSawImages(parsed, model)
       return validateMod.normalizeResult(parsed, { expectedTotal: ctx.expectedTotal })
     }
   }
