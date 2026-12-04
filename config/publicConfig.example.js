@@ -5,7 +5,7 @@
  */
 window.PUBLIC_CONFIG = {
   // resourceId: 'wbcs_xxxx',
-  // endpoint: 'https://<domainPrefix>.app.workbuddy.host',
-  // oauthRelayBaseUrl: 'https://www.workbuddy.cn/v2/as/genie-baas/oauth',
+  // endpoint: 'https://<your-cloud-domain>',
+  // oauthRelayBaseUrl: 'https://<your-oauth-relay>',
   // publishableKey: 'wbpk_xxxx',
 }

@@ -1,5 +1,5 @@
 /**
- * grader/roster.js — 班级名册（P1-4 / M2）
+ * grader/roster.js — 班级名册
  *
  * - parseNames(text)：文本域内容 → 姓名数组（按行/中英文逗号/顿号/分号切分，去空白、保序去重）
  * - absentCandidates(rosterNames, students)：名册中未出现在本次任务学生名单里的姓名（缺交候选）

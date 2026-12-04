@@ -1,5 +1,5 @@
 /**
- * grader/grading.js — 判分引擎：把 GraderWorker 的 deps.gradeStudent 落地（P1-1 / M4）
+ * grader/grading.js — 判分引擎：把 GraderWorker 的 deps.gradeStudent 落地
  *
  * 单学生判分管线：取图（storage URL → dataURL）→ 组装 messages（system 提示词 + 图片 parts）
  *   → llm.chatStream 流式 → parseLlmJson → 返回结构化判分结果。
@@ -80,7 +80,7 @@
     return url.indexOf(location.origin) === 0
   }
 
-  /** 默认取图实现（浏览器）：URL → fetch → blob → dataURL（V1 候选，P0 spike 定稿） */
+  /** 默认取图实现（浏览器）：URL → fetch → blob → dataURL */
   async function defaultFetchDataUrl(url) {
     const res = await fetch(url, isSameOriginUrl(url) ? { credentials: 'include' } : undefined)
     if (!res.ok) throw new Error('取图失败 (' + res.status + ')')

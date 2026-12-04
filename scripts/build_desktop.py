@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-scripts/build_desktop.py — 打 Electron 桌面版（P6-1 E4）
+scripts/build_desktop.py — 打 Electron 桌面版
 
 产出结构（解压即用）：
   物理作业批改/

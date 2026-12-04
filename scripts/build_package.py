@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-scripts/build_package.py — 产出「双击即用」的分发目录（P5-1 / M3）
+scripts/build_package.py — 产出「双击即用」的分发目录
 
 只做一件确定性的事：把**运行必需**的文件按白名单复制到 dist/，生成顶层双击入口、
 包清单（含逐文件 sha256）与一页纸使用说明。不下载、不安装、不改系统。
@@ -9,7 +9,7 @@ scripts/build_package.py — 产出「双击即用」的分发目录（P5-1 / M3
 用法：
   python scripts/build_package.py                    # → dist/物理作业批改-<版本>/
   python scripts/build_package.py --zip              # 额外产出 zip 与 sha256
-  python scripts/build_package.py --runtime-dir DIR  # 附带便携 Python 运行时（M4）
+  python scripts/build_package.py --runtime-dir DIR  # 附带便携 Python 运行时
   python scripts/build_package.py --out /tmp/x --version 0.11.0
 
 白名单原则：**运行必需**才进包；tests/docs/scripts/.git/data/__pycache__ 一律不进。
@@ -62,7 +62,7 @@ if exist "%BASE%runtime\\pythonw.exe" (
 '''
 
 
-# ---------------- 便携运行时（M4） ----------------
+# ---------------- 便携运行时 ----------------
 RUNTIME_VERSION = '3.13.12'
 RUNTIME_URL = 'https://www.python.org/ftp/python/{v}/python-{v}-embed-amd64.zip'
 RUNTIME_SHA256 = {
@@ -235,7 +235,7 @@ def build(out_dir, version, runtime_dir=None, clean=True):
             f.write(content)
         entries.append({'path': name, 'bytes': os.path.getsize(p), 'sha256': sha256_of(p)})
 
-    # 运行时（M4）
+    # 运行时
     if runtime_dir:
         if not os.path.isdir(runtime_dir):
             raise SystemExit('运行时目录不存在：%s' % runtime_dir)
@@ -287,9 +287,9 @@ def main(argv=None):
     ap.add_argument('--out', default=None, help='输出目录（默认 dist/物理作业批改-<版本>）')
     ap.add_argument('--version', default=None, help='版本号（默认取 git tag）')
     ap.add_argument('--zip', action='store_true', help='额外打 zip 并写 sha256')
-    ap.add_argument('--runtime-dir', default=None, help='便携 Python 运行时目录（M4）')
+    ap.add_argument('--runtime-dir', default=None, help='便携 Python 运行时目录')
     ap.add_argument('--download-runtime', action='store_true',
-                    help='下载官方 embeddable Python 并打入包内（离线可用，M4）')
+                    help='下载官方 embeddable Python 并打入包内（离线可用）')
     ap.add_argument('--python-version', default=RUNTIME_VERSION, help='便携运行时版本')
     ap.add_argument('--no-clean', action='store_true', help='不清理已存在的输出目录')
     args = ap.parse_args(argv)

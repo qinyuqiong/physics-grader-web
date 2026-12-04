@@ -1,10 +1,10 @@
 /**
- * app.js — 物理作业批改 Web 工作台（P0：M1 上传与任务管理）
+ * app.js — 物理作业批改 Web 工作台
  *
  * 视图：登录 → 上传向导（4 步）→ 任务列表 → 任务详情
  * 能力：客户端压缩（长边 1600/JPEG 0.85）+ 手动旋转 + 并行上传（并发 4）+
  *       同班同次归并 + 名册自动并入 + 任务详情图片预览 + 进度阶段条骨架。
- * 判分闭环（M3/M4/M5）为 P1，grader/worker.js 已就绪待接入。
+ * 判分闭环由 grader/worker.js 提供。
  */
 ;(function () {
   'use strict'
@@ -470,7 +470,7 @@
     if (head) head.innerHTML = stuHeadHtml(s)
   }
 
-  /* ---------------- 进度与轮询（P1-3 进度实时化） ---------------- */
+  /* ---------------- 进度与轮询 ---------------- */
   var pollers = { list: null, detail: null }
   function stopPollers() {
     if (pollers.list) { clearInterval(pollers.list); pollers.list = null }
@@ -649,7 +649,7 @@
     })
   }
 
-  /* ---------------- 视图模块接线（P2-2：名册/复核/报告已拆到 views/） ---------------- */
+  /* ---------------- 视图模块接线（名册/复核/报告在 views/） ---------------- */
   var viewsReady = false
   function initViews() {
     if (viewsReady) return
@@ -702,7 +702,7 @@
     })
   }
 
-  /* ---------------- 闸门（M3 / P1-2） ---------------- */
+  /* ---------------- 闸门 ---------------- */
   function setGateBtn(running) {
     var btn = $('#btnGate')
     if (!btn) return
@@ -800,7 +800,7 @@
     })
   }
 
-  /* ---------------- 判分（M4 / P1-1，闸门前置 P1-2） ---------------- */
+  /* ---------------- 判分（闸门通过后执行） ---------------- */
   function setGradeBtn(running) {
     var btn = $('#btnGrade')
     if (!btn) return
@@ -816,7 +816,7 @@
     var cfg = window.APP_CONFIG.grading
     var taskGate = task.progress && task.progress.gate
     var settledGate = null
-    // 进度落库（P1-3）：逐生写入，串行化 + 在途合并，避免旧值后到覆盖新值
+    // 进度落库：逐生写入，串行化 + 在途合并，避免旧值后到覆盖新值
     var totalN = cur.students.length
     var alreadyGraded = cur.students.filter(function (s) { return s.grading_status === 'graded' }).length
     var progressState = Object.assign({}, task.progress || {})

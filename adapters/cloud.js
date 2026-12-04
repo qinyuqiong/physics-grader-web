@@ -1,14 +1,14 @@
 /**
- * adapters/cloud.js — 云模式适配器（WorkBuddy 云 SDK 浏览器直连）
+ * adapters/cloud.js — 云模式适配器（云 SDK 浏览器直连）
  *
  * 依据 cloud-service 技能模块规范：
  * - Database: PostgREST/supabase 风格 from().select().insert()…，{data,error} 信封；
  *   insert 绝不传 owner_id（DB DEFAULT auth.uid() + RLS 兜底）。
  * - Storage: users/<uid>/ 私有路径，上传直传、读取签名 URL（600s）。
- * - Auth: 手机 OTP（sendOtp→verifyOtp）/ WorkBuddy 账号（signInWithOAuth+handleWorkBuddyCallback）。
+ * - Auth: 手机 OTP（sendOtp→verifyOtp）/ 云账号（OAuth 登录）。
  * - LLM: 仅流式 stream:true；messages[0] 必须应用自带 system；错误按 CloudOpenAIError 前缀分支。
  *
- * 依赖：CDN <script> 全局 WorkBuddyCloud（index.html 引入 @dev 渠道 index.global.js）。
+ * 依赖：CDN <script> 全局云 SDK（index.html 引入）。
  */
 window.CloudAdapters = function (publicConfig) {
   if (!publicConfig || !publicConfig.endpoint || !publicConfig.publishableKey) {

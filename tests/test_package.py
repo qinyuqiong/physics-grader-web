@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-tests/test_package.py — 打包脚本测试（P5-1 M3，stdlib 零依赖）
+tests/test_package.py — 打包脚本测试（stdlib 零依赖）
 
 覆盖：
   1. 产物完整性：运行必需文件都在（前端/判分/视图/适配/服务/启动器/入口/清单/说明）
@@ -155,7 +155,7 @@ RUNTIME_CACHE = os.path.join(APP, '.cache', 'runtime')
 @unittest.skipUnless(os.path.isfile(os.path.join(RUNTIME_CACHE,
                     'python-3.13.12-embed-amd64.zip')), '本地无便携运行时缓存，跳过便携包测试')
 class PortableTest(unittest.TestCase):
-    """带运行时的包：目标机没装 Python 也能跑（M4）"""
+    """带运行时的包：目标机没装 Python 也能跑"""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='grader-pkg-portable-')

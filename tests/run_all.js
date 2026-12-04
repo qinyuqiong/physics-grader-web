@@ -450,7 +450,7 @@ async function runAsyncTests() {
   }
 }
 
-/* ================= 6. grading.js（P1-1 判分引擎） ================= */
+/* ================= 6. grading.js（判分引擎） ================= */
 section('grader/grading.js')
 const grading = require(path.join(ROOT, 'grader', 'grading.js'))
 
@@ -536,7 +536,7 @@ test('toWorkerStudents 把 grading_status 映射为 gradingStatus', () => {
 
 /* ================= 7. index.html 脚本图完整性 ================= */
 // 回归：adapters/cloud.js 与 adapters/local.js 曾未被 index.html 加载，
-// 导致 getAdapters() 必抛「LocalAdapters is not a function」（本地测试暴露的 P0 blocker）。
+// 导致 getAdapters() 必抛「LocalAdapters is not a function」。
 /* ================= 5. upload.js ================= */
 section('grader/upload.js')
 const upload = require(path.join(ROOT, 'grader', 'upload.js'))
@@ -781,7 +781,7 @@ test('thumbImgHtml：URL 引号转义防注入', () => {
   assert.ok(h.indexOf('&quot;') > -1)
 })
 
-/* ================= 9. gating.js（M3 答案匹配闸门） ================= */
+/* ================= 9. gating.js（答案匹配闸门） ================= */
 section('grader/gating.js')
 const gating = require(path.join(ROOT, 'grader', 'gating.js'))
 
@@ -864,7 +864,7 @@ test('gateStatus 映射 ready / matching_failed', () => {
   assert.strictEqual(gating.gateStatus({ match: false }), 'matching_failed')
 })
 
-/* ================= 10. progress.js（P1-3 进度落库与恢复） ================= */
+/* ================= 10. progress.js（进度落库与恢复） ================= */
 section('grader/progress.js')
 const progressMod = require(path.join(ROOT, 'grader', 'progress.js'))
 
@@ -897,7 +897,7 @@ test('snapshot 无进度/零总数时安全返回', () => {
   assert.strictEqual(zero.label, '')
 })
 
-/* ================= 11. roster.js + stats 名册缺交（P1-4） ================= */
+/* ================= 11. roster.js + stats 名册缺交 ================= */
 section('grader/roster.js')
 const rosterMod = require(path.join(ROOT, 'grader', 'roster.js'))
 
@@ -946,7 +946,7 @@ test('summaryFromRows 空数据安全返回', () => {
   assert.strictEqual(stats.summaryFromRows(null, []).overallAccuracy, 0)
 })
 
-/* ================= 12. review.js（P1-5 人工复核） ================= */
+/* ================= 12. review.js（人工复核） ================= */
 section('grader/review.js')
 const reviewMod = require(path.join(ROOT, 'grader', 'review.js'))
 
@@ -1383,7 +1383,7 @@ async function runGradingAsyncTests() {
   }
 }
 
-/* ================= 视图模块契约（views/，P2-2 拆分后） ================= */
+/* ================= 视图模块契约（views/） ================= */
 section('views/（视图模块契约）')
 
 test('三个视图模块暴露 app.js 依赖的 API', () => {
@@ -1510,7 +1510,7 @@ test('无姓名图时复核行给出占位，不产生可点开的元素', () =>
   assert(!/data-zoom="1"/.test(html), '无图时不应出现可放大元素')
 })
 
-/* ================= 设置（P4-1） ================= */
+/* ================= 设置 ================= */
 section('grader/settings.js（设置与凭据掩码）')
 const settingsMod = require(path.join(ROOT, 'grader', 'settings.js'))
 
@@ -1586,7 +1586,7 @@ test('publicView 永不返回明文 Key', () => {
   assert.strictEqual(v.llm.apiKeySet, true)
 })
 
-/* ================= 班级学情报告（P2-1） ================= */
+/* ================= 班级学情报告 ================= */
 // 夹具：2 人已判（张三 5/10、李四 10/10）+ 1 人未判 + 1 人缺交（按 0 分计入分母）
 const REPORT_ROWS = [
   {

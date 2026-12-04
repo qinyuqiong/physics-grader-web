@@ -1,4 +1,4 @@
-/* P1-2 本地 UI 全链路测试（Playwright 无头）：
+/* 本地 UI 全链路测试（Playwright 无头）：
  * 真实 server/app.py + mock LLM 上游 + 真实浏览器点击
  * 覆盖：登录 → 4 步向导（旋转/删除反馈）→ 提交 → 详情 → 闸门通过/不通过/确认框取消
  *       → 重新校验通过 → 开始判分 → 进度条 → 落库刷新 → 收尾断言
@@ -41,7 +41,7 @@ async function setMockDelay(ms) {
   if (!res.ok) throw new Error('mock delay 设置失败: ' + res.status)
 }
 
-/** 设置 mock 返回的姓名置信度（P1-5 复核测试） */
+/** 设置 mock 返回的姓名置信度（复核测试） */
 async function setMockConfidence(v) {
   const res = await fetch(MOCK + '/mock/config', {
     method: 'POST',
@@ -92,7 +92,7 @@ async function setRoster(page, cls, names) {
     await page.waitForSelector('#modeBadge:not(.hidden)', { timeout: 5000 })
     check('boot 完成且模式徽章=自部署', (await page.textContent('#modeBadge')).includes('自部署'))
 
-    // ================= P3-1：视觉令牌已生效（防回退成通用样式） =================
+    // ================= 视觉令牌已生效（防回退成通用样式） =================
     var design = await page.evaluate(() => {
       const root = getComputedStyle(document.documentElement)
       const body = getComputedStyle(document.body)
@@ -214,7 +214,7 @@ async function setRoster(page, cls, names) {
     var stdImgs = await page.$$('#stdImgs img')
     check('详情页答案图渲染（向导删过 1 张，应为 1 张）', stdImgs.length === 1, 'got ' + stdImgs.length)
 
-    // —— 闸门：通过（M3 / P1-2）——
+    // —— 闸门：通过 ——
     await page.click('#btnGate')
     await page.waitForFunction(function () {
       var s = document.querySelector('#taskStatus')
@@ -278,7 +278,7 @@ async function setRoster(page, cls, names) {
     check('已出分任务隐藏校验/判分按钮', await page.$eval('#btnGate', function (el) { return el.classList.contains('hidden') }))
     check('已出分仍显示闸门通过结果', (await page.textContent('#gateResult')).includes('校验通过'))
 
-    // ================= P1-4：名册 + 缺交确认 =================
+    // ================= 名册 + 缺交确认 =================
     await setRoster(page, '本地测试班', '张三\n缺交甲\n缺交乙')
     check('名册保存成功（3 人）', (await page.textContent('#rosterCount')).indexOf('3 人') > -1)
 
@@ -311,7 +311,7 @@ async function setRoster(page, cls, names) {
     check('缺交名单卡片显示 2 人', absentText.includes('（2 人）') && absentText.includes('缺交乙'), absentText.slice(0, 60))
     check('含缺交的全班正确率 25.0%（10/40）', absentText.indexOf('25.0%') > -1, absentText.slice(-80))
 
-    // ================= P1-3：进度实时化 + 刷新恢复 =================
+    // ================= 进度实时化 + 刷新恢复 =================
     await setMockDelay(800)
     await page.click('#btnBackTasks')
     await page.waitForSelector('#view-tasks:not(.hidden)', { timeout: 8000 })
@@ -335,7 +335,7 @@ async function setRoster(page, cls, names) {
     await page.click('#taskRows [data-open]')
     await page.waitForSelector('#btnGrade:not(.hidden)', { timeout: 8000 })
 
-    // 名册 + 判分前自动核对缺交（plan M2）
+    // 名册 + 判分前自动核对缺交
     await setRoster(page, '进度测试班', '缺交丙\n缺交丁')
     await page.click('#btnRosterBack')
     await page.waitForSelector('#view-task:not(.hidden)', { timeout: 8000 })
@@ -396,7 +396,7 @@ async function setRoster(page, cls, names) {
     }, null, { timeout: 20000 })
     check('高置信度任务显示「无需复核」', (await page.textContent('#reviewBox')).includes('无需复核'))
 
-    // ================= P1-5：人工复核 =================
+    // ================= 人工复核 =================
     await setMockConfidence('low')
     await page.click('#btnBackTasks')
     await page.waitForSelector('#view-tasks:not(.hidden)', { timeout: 8000 })
@@ -475,7 +475,7 @@ async function setRoster(page, cls, names) {
       !!cs && cs.gradedCount === 2 && cs.absentCount === 0 && !!cs.finalizedAt)
     await setMockConfidence('high')
 
-    // ================= P2-1：班级学情报告 =================
+    // ================= 班级学情报告 =================
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE })
     await page.click('#btnReport')
     await page.waitForSelector('#view-report:not(.hidden)', { timeout: 8000 })
@@ -556,7 +556,7 @@ async function setRoster(page, cls, names) {
     await page.screenshot({ path: SHOT, fullPage: true })
     check('截图已保存', true)
 
-    // ================= P4-1：设置页（凭据与判分参数） =================
+    // ================= 设置页（凭据与判分参数） =================
     // 注意：本段会改写服务端 settings.json，末尾必须把端点/模型/Key 恢复成 mock 配置
     check('顶栏出现「设置」入口', (await page.$('#btnSettings')) !== null)
     await page.click('#btnSettings')
@@ -573,7 +573,7 @@ async function setRoster(page, cls, names) {
 
     // 口令状态行：本实例用 E2E_PASSWORD 覆盖默认值 → 属自定义态，只报状态、绝不回显
     var pwdText = await page.textContent('#settingsBody')
-    check('口令卡显示「已自定义口令」', pwdText.indexOf('已自定义口令') > -1,
+    check('口令卡显示「已设置登录口令」', pwdText.indexOf('已设置登录口令') > -1,
       pwdText.slice(pwdText.indexOf('登录口令'), pwdText.indexOf('登录口令') + 60))
     check('自定义态不渲染默认口令元素', (await page.$('#pwdDefaultValue')) === null)
     check('页面任意位置不含实际口令', (await page.textContent('body')).indexOf(PASSWORD) === -1)
@@ -599,7 +599,7 @@ async function setRoster(page, cls, names) {
     }, { timeout: 8000 })
     check('可再次关闭并恢复默认状态', true)
 
-    // M5：数据目录可见可复制——老师才知道备份什么
+    // 数据目录可见可复制——老师才知道备份什么
     var dataDirText = (await page.textContent('#dataDirPath')).trim()
     check('设置页显示数据目录', /data$/i.test(dataDirText) && dataDirText.length > 6, dataDirText)
     check('给出备份口径提示', (await page.textContent('#settingsBody')).indexOf('备份') > -1)

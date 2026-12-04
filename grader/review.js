@@ -1,5 +1,5 @@
 /**
- * grader/review.js — 人工复核（P1-5 / M5）
+ * grader/review.js — 人工复核
  *
  * - reviewReasons(student)：需复核原因（判分失败 / 判分异常 / 姓名待确认 / 缺姓名 / 分数不一致）
  * - reviewList(students)：需复核学生（按 idx 升序）

@@ -1,5 +1,5 @@
 /**
- * views/absent.js — 名册与缺交（P1-4 / M2），P2-2 从 app.js 抽出
+ * views/absent.js — 名册与缺交
  *
  * 职责：名册页（一行一名）、缺交勾选弹窗、判分前自动核对、详情页缺交卡与含缺交正确率。
  * 依赖由 app.js 通过 init(host) 注入，避免跨模块直接摸全局 state：

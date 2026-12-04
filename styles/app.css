@@ -331,7 +331,7 @@ label{display:block;font-size:var(--fs-sm);font-weight:700;color:var(--ink-2);ma
   .sk{animation:none;background:var(--surface-2)}
 }
 
-/* ---------------- 局域网状态条与二维码（P7-1） ---------------- */
+/* ---------------- 局域网状态条与二维码 ---------------- */
 .lanbar{
   position:fixed;left:0;right:0;bottom:0;z-index:40;
   display:flex;align-items:center;gap:8px;flex-wrap:wrap;

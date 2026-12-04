@@ -1,5 +1,5 @@
 /**
- * views/settings.js — 设置页（P4-1）
+ * views/settings.js — 设置页
  *
  * 职责：展示与修改「LLM 凭据 + 判分参数」。
  *   - 自部署：凭据保存到服务端 data/settings.json（服务端持久化，跨浏览器共享，保存后即时生效）

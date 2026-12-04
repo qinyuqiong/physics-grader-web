@@ -1,6 +1,6 @@
 /**
  * grader/validate.js — 判分输出校验与 LLM JSON 解析（纯函数）
- * 校验失败 → worker 自动重判一次，仍失败进人工复核列表（设计文档 M4）。
+ * 校验失败 → worker 自动重判一次，仍失败进人工复核列表。
  */
 (function (root, factory) {
   const api = factory()

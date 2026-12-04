@@ -1,5 +1,5 @@
 /**
- * electron/preload.js — 页面与主进程之间唯一的桥（P6-1 E3）
+ * electron/preload.js — 页面与主进程之间唯一的桥
  *
  * 暴露面必须最小：**只给 notify 一个方法**。
  * 不暴露 ipcRenderer 本体（等于把任意 IPC 通道交给页面）、不暴露 require、

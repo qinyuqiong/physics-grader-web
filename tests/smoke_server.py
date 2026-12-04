@@ -209,7 +209,7 @@ def main():
                 check('脚本可伺服 %s' % s, st == 200, st)
 
         print('\n== 冒烟：样式表可伺服 ==')
-        # 样式外链化（P3-1）后，<link rel=stylesheet> 必须与脚本同等对待
+        # 样式外链化后，<link rel=stylesheet> 必须与脚本同等对待
         for href in re.findall(r'<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"', html):
             if '://' in href:
                 continue

@@ -1,5 +1,5 @@
 /**
- * views/report.js — 班级学情报告视图（P2-1），P2-2 从 app.js 抽出
+ * views/report.js — 班级学情报告视图
  *
  * 职责：把 grader/report.js 的纯数据渲染成报告页，并提供导出（复制文本 / 逐题 CSV /
  * 成绩 CSV / 打印）。统计口径全部来自 GraderReport，本模块不参与计算。

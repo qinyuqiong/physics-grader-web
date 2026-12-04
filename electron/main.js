@@ -1,5 +1,5 @@
 /**
- * electron/main.js — Electron 主进程（P6-1 E1 + E2）
+ * electron/main.js — Electron 主进程
  *
  * 设计要点：
  *   1. Electron 只做壳：窗口载入本机后端地址，界面仍由 Python 伺服
@@ -14,7 +14,7 @@
 
 /**
  * 纯 Node 模式护栏（必须在 require('electron') 之前）。
- * WorkBuddy 等 Electron 宿主会设置 ELECTRON_RUN_AS_NODE=1，子进程会继承；
+ * 部分 Electron 宿主会设置 ELECTRON_RUN_AS_NODE=1，子进程会继承；
  * 此时 Electron 退化为纯 Node，require('electron') 只返回包路径字符串，
  * app 为 undefined，报错是难懂的 "Cannot read properties of undefined (reading 'whenReady')"。
  * 双击 exe 不会有此变量，但从宿主终端启动会踩到——提前拦下并给可执行提示。
