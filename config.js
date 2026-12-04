@@ -1,32 +1,19 @@
 /**
- * config.js — 全局配置（模式开关 + 各适配器参数）
+ * config.js — 全局配置（模式 + 各适配器参数）
  *
- * mode: 'selfhost' = 自部署模式（同源 Python 服务，开发/局域网/学校服务器）
- *       'cloud'   = 云模式（WorkBuddy 云 SDK 浏览器直连，需 config/publicConfig.js 真实值）
- *
- * 模式按访问域名自动判定（一份代码双部署共存）：
- *   - hostname 以 .app.workbuddy.host 结尾 → cloud（平台预留域名，Origin 精确匹配）
- *   - 其余（localhost / 局域网 IP / file://） → selfhost
- * 临时强制：URL 加 ?mode=cloud 或 ?mode=selfhost（调试用，不改变默认行为）
- * adapters/ 按 mode 选择实现，判分 worker 代码两模式共用。
+ * 2026-12-04 决策：**云模式放弃，仅保留自部署**（桌面版 / 局域网 / 学校服务器同一形态）。
+ * 背景：云应用域名与 publishableKey 的 Origin 不匹配导致登录不可用；双模式维护成本大于收益。
+ * cloud 适配器（adapters/cloud.js）与 config/publicConfig* 暂留代码不删（可回滚），但不再启用。
  */
 window.APP_CONFIG = {
-  mode: (function () {
-    var forced = null
-    try {
-      forced = new URLSearchParams(window.location.search).get('mode')
-    } catch (e) { /* 老浏览器或非标准环境忽略 */ }
-    if (forced === 'cloud' || forced === 'selfhost') return forced
-    var host = (window.location && window.location.hostname) || ''
-    return /\.app\.workbuddy\.host$/i.test(host) ? 'cloud' : 'selfhost'
-  })(),
+  mode: 'selfhost',
 
   selfhost: {
     apiBase: '', // 空 = 同源（server/app.py 同端口服务）
   },
 
   cloud: {
-    // publicConfig 由 config/publicConfig.js 提供（激活后填入真实值，该文件已 gitignore）
+    // 已弃用（2026-12-04）：保留结构仅为回滚；自部署模式不读取
     publicConfig: null,
   },
 
