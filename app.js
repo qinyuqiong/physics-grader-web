@@ -328,6 +328,11 @@
     var taskId = window.GraderFormat.taskId(classKey, d.hwCount, window.GraderFormat.nowStamp())
     var totalSteps = 1 + d.stdImages.length + d.students.length * 2
     var doneSteps = 0
+    // 上传失败必须显式暴露：旧实现 filter(r.ok) 静默丢图并重编号，
+    // 曾导致「答案图缺一页但页码顺延」——答案键与题目整体错位（缺陷 D4）。
+    // 归一逻辑见 grader/upload.js（纯函数，有单测覆盖）。
+    var failures = []
+    function errMsg(e) { return (e && e.message) ? e.message : String(e) }
     function progress(label) {
       doneSteps++
       $('#upLabel').textContent = label
@@ -347,10 +352,14 @@
         })
       })
     }).then(function (stdRes) {
-      var stdPaths = stdRes.filter(function (r) { return r.ok }).map(function (r) { return r.value.path })
-      if (!stdPaths.length) throw new Error('标准答案图上传失败')
+      var up = window.GraderUpload.collectUploads(stdRes, d.stdImages, '标准答案图')
+      failures = failures.concat(up.failures)
+      if (failures.length) {
+        throw new Error('标准答案图上传失败（' + failures.join('；') + '），已中止：答案图缺页会导致判分整体错位，请重试')
+      }
+      // 页码取上传时的真实页号，不再按数组下标顺延重编号
       return a.db.updateTask(taskId, {
-        standard_answer_images: stdPaths.map(function (p, i) { return { index: i + 1, path: p } }),
+        standard_answer_images: up.ok.map(function (o) { return { index: o.page, path: o.path } }),
       })
     }).then(function () {
       // 2) 逐学生：姓名图 + 作业图（学生间串行、图间并行）
@@ -363,6 +372,10 @@
             ? prepareImage(st.nameImg.file, st.nameImg.rot).then(function (f) {
                 return a.storage.uploadImage('tasks/' + taskId + '/students/' + idx + '/name.jpg', f)
               }).then(function (r) { progress('学生 ' + idx + ' 姓名图'); return r.path })
+                .catch(function (e) {
+                  failures.push('学生 ' + idx + ' 姓名图：' + errMsg(e))
+                  return null
+                })
             : Promise.resolve(null)
           return pName.then(function (namePath) {
             return runPool(st.hwImgs, cfg.concurrency, function (im) {
@@ -370,11 +383,16 @@
                 return a.storage.uploadImage('tasks/' + taskId + '/students/' + idx + '/hw_' + im.id + '.jpg', f)
               })
             }).then(function (hwRes) {
-              var hwPaths = hwRes.filter(function (r) { return r.ok }).map(function (r) { return r.value.path })
+              var hwUp = window.GraderUpload.collectUploads(hwRes, st.hwImgs, '学生 ' + idx + ' 作业图')
+              failures = failures.concat(hwUp.failures)
+              // 真实页号保序（不因丢页而顺序漂移）
+              var hwPaths = hwUp.ok.map(function (o) { return o.path })
               progress('学生 ' + idx + ' 作业图')
               rows.push({
                 idx: idx, name: st.name ? st.name.trim() : null,
-                name_source: st.nameImg ? 'image' : 'text',
+                // name_source 描述「姓名的来源」：教师手填=text；仅传了姓名图待识别=image；
+                // 都没提供=null（此前按「有无姓名图」推定，导致手填姓名被记成 image —— 缺陷 D2）
+                name_source: st.name && st.name.trim() ? 'text' : (st.nameImg ? 'image' : null),
                 name_image_path: namePath, homework_image_paths: hwPaths, grading_status: 'pending',
               })
             })
@@ -383,6 +401,11 @@
       })
       return chain.then(function () { return rows })
     }).then(function (rows) {
+      // 任何一张图失败都中止写入：宁可让教师重试，也不要留下「少图/错序」的任务
+      if (failures.length) {
+        throw new Error('上传失败 ' + failures.length + ' 张，已中止（未写入学生记录）：' +
+          failures.slice(0, 3).join('；') + (failures.length > 3 ? ' 等' : ''))
+      }
       return a.db.addStudents(taskId, rows).then(function () {
         progress('学生记录已写入')
         return a.db.updateTask(taskId, { student_count: rows.length })
@@ -578,7 +601,10 @@
       $('#btnReport').classList.toggle('hidden', !gradedN)
       if (!canRun) { setGateBtn(false); setGradeBtn(false) }
       // 答案图：可点开看原图，同一任务的答案图为一组可左右切换
-      var stds = task.standard_answer_images || []
+      // 必须按 index 排序渲染：DB 数组顺序不保证与页号一致（缺陷 D3：预览顺序错乱）
+      var stds = (task.standard_answer_images || []).slice().sort(function (a, b) {
+        return (Number(a && a.index) || 0) - (Number(b && b.index) || 0)
+      })
       if (!stds.length) {
         $('#stdImgs').innerHTML = '<span class="muted">未上传标准答案图</span>'
       } else {
@@ -970,7 +996,13 @@
     // 本地：口令
     $('#btnPwdLogin').onclick = function () {
       showErr('#loginErr', '')
-      state.adapters.auth.signInWithPassword($('#password').value).then(afterLogin).catch(function (e) { showErr('#loginErr', e.message) })
+      state.adapters.auth.signInWithPassword($('#password').value).then(function (r) {
+        if (r && r.weakPassword) {
+          // 弱口令提示：不影响本机使用，但开局域网前必须改（服务端 canEnable 也会拦）
+          toast('当前仍是出厂默认口令，请到「设置」改为自己的口令（否则无法开启局域网访问）')
+        }
+        return afterLogin(r)
+      }).catch(function (e) { showErr('#loginErr', e.message) })
     }
     $('#btnLogout').onclick = function () {
       state.adapters.auth.signOut().then(showLogin).catch(function () { showLogin() })

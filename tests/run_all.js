@@ -513,6 +513,13 @@ test('studentPatchFromResult 有姓名图但有录入姓名时不覆盖（教师
   const patch = grading.studentPatchFromResult({ idx: 1, name: '张三', name_source: 'image' }, result, 'x')
   assert.ok(!('name' in patch))
 })
+test('studentPatchFromResult 教师已录姓名时不标「姓名待确认」（缺陷 D1 回归）', () => {
+  // 既有缺陷：教师手填姓名，模型给 low → 复核页仍出现「姓名待确认」徽标
+  const result = { name: '(待识别)', nameConfidence: 'low', questions: [], score: 1, totalScore: 2, summary: '' }
+  const patch = grading.studentPatchFromResult({ idx: 3, name: '张三', name_source: 'text' }, result, 'x')
+  assert.ok(!('name' in patch))
+  assert.strictEqual(patch.name_confidence, 'high')
+})
 test('studentPatchFromResult 姓名为空时采纳识别名', () => {
   const result = { name: '李柯', nameConfidence: 'low', questions: [], score: 1, totalScore: 2, summary: '' }
   const patch = grading.studentPatchFromResult(GRADE_STUS[1], result, 'x')
@@ -530,6 +537,36 @@ test('toWorkerStudents 把 grading_status 映射为 gradingStatus', () => {
 /* ================= 7. index.html 脚本图完整性 ================= */
 // 回归：adapters/cloud.js 与 adapters/local.js 曾未被 index.html 加载，
 // 导致 getAdapters() 必抛「LocalAdapters is not a function」（本地测试暴露的 P0 blocker）。
+/* ================= 5. upload.js ================= */
+section('grader/upload.js')
+const upload = require(path.join(ROOT, 'grader', 'upload.js'))
+
+test('collectUploads 按真实页号保序（丢页不导致后续页前移）', () => {
+  const items = [{ id: 1 }, { id: 2 }, { id: 3 }]
+  const results = [
+    { ok: true, value: { path: 'p1' } },
+    { ok: false, error: new Error('超时') },
+    { ok: true, value: { path: 'p3' } },
+  ]
+  const r = upload.collectUploads(results, items, '标准答案图')
+  assert.deepStrictEqual(r.ok.map((o) => o.page), [1, 3])
+  assert.deepStrictEqual(r.ok.map((o) => o.path), ['p1', 'p3'])
+  assert.strictEqual(r.failures.length, 1)
+  assert.ok(r.failures[0].includes('第 2 页'), r.failures[0])
+  assert.ok(r.failures[0].includes('超时'), r.failures[0])
+})
+test('collectUploads 全部成功时无失败项且按页号排序', () => {
+  const items = [{ id: 2 }, { id: 1 }]
+  const results = [{ ok: true, value: { path: 'b' } }, { ok: true, value: { path: 'a' } }]
+  const r = upload.collectUploads(results, items, 'x')
+  assert.deepStrictEqual(r.ok.map((o) => o.path), ['a', 'b'])
+  assert.deepStrictEqual(r.failures, [])
+})
+test('collectUploads 缺 id 时回退为序号', () => {
+  const r = upload.collectUploads([{ ok: true, value: { path: 'p' } }], [{}], 'x')
+  assert.strictEqual(r.ok[0].page, 1)
+})
+
 // 本节省样防止再犯：每个定义 window 全局的本地 JS，都必须出现在 index.html 的 script 图中。
 section('index.html 脚本图')
 const fs = require('fs')
@@ -537,7 +574,7 @@ const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
 const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
-  'grader/worker.js', 'grader/grading.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js', 'grader/settings.js',
+  'grader/worker.js', 'grader/grading.js', 'grader/upload.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js', 'grader/settings.js',
   'ui/thumb.js', 'ui/qrcode-generator.js', 'ui/qr.js', 'ui/clipboard.js',
   'views/absent.js', 'views/review.js', 'views/report.js', 'views/settings.js', 'views/lan.js',
   'config.js', 'app.js']
