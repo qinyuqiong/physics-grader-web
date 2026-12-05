@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-tests/test_launcher.py — 启动器单元 + 端到端测试（P5-1 M1，stdlib 零依赖）
+tests/test_launcher.py — 启动器单元 + 端到端测试（stdlib 零依赖）
 
 覆盖：
   1. is_port_free / pick_port：占用端口跳过、全占时明确报错

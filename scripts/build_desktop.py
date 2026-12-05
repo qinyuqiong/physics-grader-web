@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-scripts/build_desktop.py — 打 Electron 桌面版（P6-1 E4）
+scripts/build_desktop.py — 打 Electron 桌面版
 
 产出结构（解压即用）：
   物理作业批改/
@@ -40,7 +40,7 @@ APP_NAME = '物理作业批改'
 ELECTRON_DIR = os.path.join(ROOT, 'electron')
 
 # 后端白名单：与 routes C 的打包规则一致（不含 launcher/electron/tests/docs/dist）
-INCLUDE_DIRS = ['styles', 'views', 'grader', 'adapters', 'ui', 'server', 'config']
+INCLUDE_DIRS = ['styles', 'views', 'grader', 'adapters', 'ui', 'server']
 INCLUDE_FILES = ['index.html', 'app.js', 'config.js']
 EXCLUDE_NAMES = {'__pycache__', '.git', '.pytest_cache', 'node_modules', 'data', 'dist', '.cache'}
 EXCLUDE_SUFFIX = ('.pyc', '.pyo', '.log', '.tmp', '.db', '.db-wal', '.db-shm')

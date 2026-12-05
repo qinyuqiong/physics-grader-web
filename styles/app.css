@@ -82,7 +82,6 @@ header button{font-size:var(--fs-sm)}
   font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:700;letter-spacing:.08em;
   border:1px solid transparent;
 }
-.badge.cloud{background:var(--ok-wash);color:var(--ok);border-color:#bfe0cd}
 .badge.selfhost{background:var(--warn-wash);color:var(--warn);border-color:#ecd9ae}
 
 main{max-width:1080px;margin:0 auto;padding:var(--s5)}
@@ -331,7 +330,7 @@ label{display:block;font-size:var(--fs-sm);font-weight:700;color:var(--ink-2);ma
   .sk{animation:none;background:var(--surface-2)}
 }
 
-/* ---------------- 局域网状态条与二维码（P7-1） ---------------- */
+/* ---------------- 局域网状态条与二维码 ---------------- */
 .lanbar{
   position:fixed;left:0;right:0;bottom:0;z-index:40;
   display:flex;align-items:center;gap:8px;flex-wrap:wrap;

@@ -450,7 +450,7 @@ async function runAsyncTests() {
   }
 }
 
-/* ================= 6. grading.js（P1-1 判分引擎） ================= */
+/* ================= 6. grading.js（判分引擎） ================= */
 section('grader/grading.js')
 const grading = require(path.join(ROOT, 'grader', 'grading.js'))
 
@@ -513,7 +513,7 @@ test('studentPatchFromResult 有姓名图但有录入姓名时不覆盖（教师
   const patch = grading.studentPatchFromResult({ idx: 1, name: '张三', name_source: 'image' }, result, 'x')
   assert.ok(!('name' in patch))
 })
-test('studentPatchFromResult 教师已录姓名时不标「姓名待确认」（缺陷 D1 回归）', () => {
+test('studentPatchFromResult 教师已录姓名时不标「姓名待确认」（回归）', () => {
   // 既有缺陷：教师手填姓名，模型给 low → 复核页仍出现「姓名待确认」徽标
   const result = { name: '(待识别)', nameConfidence: 'low', questions: [], score: 1, totalScore: 2, summary: '' }
   const patch = grading.studentPatchFromResult({ idx: 3, name: '张三', name_source: 'text' }, result, 'x')
@@ -535,8 +535,8 @@ test('toWorkerStudents 把 grading_status 映射为 gradingStatus', () => {
 })
 
 /* ================= 7. index.html 脚本图完整性 ================= */
-// 回归：adapters/cloud.js 与 adapters/local.js 曾未被 index.html 加载，
-// 导致 getAdapters() 必抛「LocalAdapters is not a function」（本地测试暴露的 P0 blocker）。
+// 回归：适配器脚本必须出现在 index.html 的 script 图中，
+// 否则 getAdapters() 会因缺少 LocalAdapters 而抛错。
 /* ================= 5. upload.js ================= */
 section('grader/upload.js')
 const upload = require(path.join(ROOT, 'grader', 'upload.js'))
@@ -572,22 +572,22 @@ section('index.html 脚本图')
 const fs = require('fs')
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
-const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
+const localJsFiles = ['adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
   'grader/worker.js', 'grader/grading.js', 'grader/upload.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js', 'grader/settings.js',
   'ui/thumb.js', 'ui/qrcode-generator.js', 'ui/qr.js', 'ui/clipboard.js',
   'views/absent.js', 'views/review.js', 'views/report.js', 'views/settings.js', 'views/lan.js',
   'config.js', 'app.js']
 
-test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
-  const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
+test('index.html 引用的本地脚本全部存在', () => {
   const missing = htmlScripts.filter((s) => s.indexOf('://') === -1 &&
-    optional.indexOf(s) === -1 && !fs.existsSync(path.join(ROOT, s)))
+    !fs.existsSync(path.join(ROOT, s)))
   assert.deepStrictEqual(missing, [])
 })
-test('index.html 加载 adapters/cloud.js 与 adapters/local.js', () => {
-  assert.ok(htmlScripts.includes('adapters/cloud.js'), '缺少 adapters/cloud.js')
+test('index.html 加载 adapters/local.js 与 adapters/index.js', () => {
   assert.ok(htmlScripts.includes('adapters/local.js'), '缺少 adapters/local.js')
+  assert.ok(htmlScripts.includes('adapters/index.js'), '缺少 adapters/index.js')
+  assert.ok(!htmlScripts.includes('adapters/cloud.js'), '云模式已删除，不应再加载 adapters/cloud.js')
 })
 test('index.html 加载全部 grader 模块', () => {
   for (const m of ['format', 'stats', 'validate', 'prompt', 'worker', 'grading']) {
@@ -781,7 +781,7 @@ test('thumbImgHtml：URL 引号转义防注入', () => {
   assert.ok(h.indexOf('&quot;') > -1)
 })
 
-/* ================= 9. gating.js（M3 答案匹配闸门） ================= */
+/* ================= 9. gating.js（答案匹配闸门） ================= */
 section('grader/gating.js')
 const gating = require(path.join(ROOT, 'grader', 'gating.js'))
 
@@ -864,7 +864,7 @@ test('gateStatus 映射 ready / matching_failed', () => {
   assert.strictEqual(gating.gateStatus({ match: false }), 'matching_failed')
 })
 
-/* ================= 10. progress.js（P1-3 进度落库与恢复） ================= */
+/* ================= 10. progress.js（进度落库与恢复） ================= */
 section('grader/progress.js')
 const progressMod = require(path.join(ROOT, 'grader', 'progress.js'))
 
@@ -897,7 +897,7 @@ test('snapshot 无进度/零总数时安全返回', () => {
   assert.strictEqual(zero.label, '')
 })
 
-/* ================= 11. roster.js + stats 名册缺交（P1-4） ================= */
+/* ================= 11. roster.js + stats 名册缺交 ================= */
 section('grader/roster.js')
 const rosterMod = require(path.join(ROOT, 'grader', 'roster.js'))
 
@@ -946,7 +946,7 @@ test('summaryFromRows 空数据安全返回', () => {
   assert.strictEqual(stats.summaryFromRows(null, []).overallAccuracy, 0)
 })
 
-/* ================= 12. review.js（P1-5 人工复核） ================= */
+/* ================= 12. review.js（人工复核） ================= */
 section('grader/review.js')
 const reviewMod = require(path.join(ROOT, 'grader', 'review.js'))
 
@@ -1352,14 +1352,14 @@ async function runGradingAsyncTests() {
   })
 
   atest('集成：模型未收到图片（空题目+图片无法识别）时给出可诊断错误', async () => {
-    // 实测样本：deepseek-v4-pro 无视觉能力，图片被静默丢弃后的返回
+    // 模拟不支持视觉的模型：图片被静默丢弃后的返回
     const noVision = JSON.stringify({
       name: '(待识别)', nameConfidence: 'low', questions: [], score: 0, totalScore: 0,
       summary: '图片无法识别，无法批改该生作业，请重新上传清晰图片。',
     })
     const adapters = makeMockAdapters(() => noVision)
     const deps = grading.createGradingDeps({
-      adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk, model: 'deepseek-v4-pro',
+      adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk, model: 'no-vision-model',
     })
     await assert.rejects(() => deps.gradeStudent(GRADE_STUS[0]), /不支持多模态/)
   })
@@ -1383,7 +1383,7 @@ async function runGradingAsyncTests() {
   }
 }
 
-/* ================= 视图模块契约（views/，P2-2 拆分后） ================= */
+/* ================= 视图模块契约（views/） ================= */
 section('views/（视图模块契约）')
 
 test('三个视图模块暴露 app.js 依赖的 API', () => {
@@ -1510,7 +1510,7 @@ test('无姓名图时复核行给出占位，不产生可点开的元素', () =>
   assert(!/data-zoom="1"/.test(html), '无图时不应出现可放大元素')
 })
 
-/* ================= 设置（P4-1） ================= */
+/* ================= 设置 ================= */
 section('grader/settings.js（设置与凭据掩码）')
 const settingsMod = require(path.join(ROOT, 'grader', 'settings.js'))
 
@@ -1586,7 +1586,7 @@ test('publicView 永不返回明文 Key', () => {
   assert.strictEqual(v.llm.apiKeySet, true)
 })
 
-/* ================= 班级学情报告（P2-1） ================= */
+/* ================= 班级学情报告 ================= */
 // 夹具：2 人已判（张三 5/10、李四 10/10）+ 1 人未判 + 1 人缺交（按 0 分计入分母）
 const REPORT_ROWS = [
   {

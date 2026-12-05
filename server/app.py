@@ -272,7 +272,7 @@ def settings_public_view():
         },
         'sources': {'llm': eff['source']},  # 与 grader/settings.js 的 describeSources 同构
         'editable': True,
-        # 数据在包外：告诉老师"东西存在哪"，备份/迁移才有落点（P5-1 M5）
+        # 数据在包外：告诉老师"东西存在哪"，备份/迁移才有落点
         'dataDir': DATA_DIR,
         'logFile': os.path.join(DATA_DIR, 'logs', 'app.log'),
         # 局域网状态随设置一起返回：设置页要同时显示开关与"当前是否需重启"

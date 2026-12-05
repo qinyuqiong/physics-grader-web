@@ -1,5 +1,5 @@
 /**
- * grader/progress.js — 任务进度（P1-3 进度实时化）
+ * grader/progress.js — 任务进度
  *
  * - mergeProgress(progress, stage, patch)：不可变合并，保留其它阶段（如 gate），覆盖目标阶段字段
  * - snapshot(task)：渲染用快照 {stage, done, failed, total, percent, label}；无进度返回 null

@@ -1,6 +1,6 @@
 /**
  * grader/stats.js — 统计口径（纯函数）
- * 逐行回归基线：.workbuddy/skills/grading-dir-grader/scripts/grade_results.py
+ * 逐行回归基线：历史 grade_results.py 的统计口径。
  *   - overallAccuracy = Σscore / ΣtotalScore，保留 4 位
  *   - perQuestionStats.totalCount 含缺交；errorRate = 1 - correct/total，保留 4 位
  *   - commonErrors 缺省从错题 comment 归纳（可被调用方覆盖）
@@ -66,7 +66,7 @@
 
   /**
    * 名册缺交补 0（回归 grade_results.py 第 2 步）。
-   * 注意：产品化流程中「是否计入缺交」由 M2 弹窗确认后决定，调用方只传确认过的 absentNames。
+   * 注意：产品化流程中「是否计入缺交」由缺交确认弹窗决定，调用方只传确认过的 absentNames。
    */
   function withAbsentStudents(students, absentNames, stdMap, totalQuestions) {
     const list = (students || []).slice()
@@ -106,7 +106,7 @@
   }
 
   /**
-   * 含缺交的全班统计（P1-4）：已判学生 + 缺交名单按 0 分补入分母。
+   * 含缺交的全班统计：已判学生 + 缺交名单按 0 分补入分母。
    * 缺交学生满分取已判学生中的最高总分（无则回退 0）。
    */
   function summaryFromRows(rows, absentNames, opts) {

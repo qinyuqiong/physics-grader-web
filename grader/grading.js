@@ -1,5 +1,5 @@
 /**
- * grader/grading.js — 判分引擎：把 GraderWorker 的 deps.gradeStudent 落地（P1-1 / M4）
+ * grader/grading.js — 判分引擎：把 GraderWorker 的 deps.gradeStudent 落地
  *
  * 单学生判分管线：取图（storage URL → dataURL）→ 组装 messages（system 提示词 + 图片 parts）
  *   → llm.chatStream 流式 → parseLlmJson → 返回结构化判分结果。
@@ -58,8 +58,8 @@
    * 校验模型是否真的看到了图片。
    * 无视觉能力的模型会「静默丢弃」image_url，仍按纯文字作答，返回
    * {"questions":[],"summary":"图片无法识别，请重新上传…"}；若只报「questions 为空」，
-   * 使用者会以为全班判分失败却查不出原因。依据（2026-12-04 实测）：同端点
-   * deepseek-v4-pro 带图仅 +16 prompt_tokens（图片被丢弃），deepseek-flash 带图 +1021（正常）。
+   * 使用者会以为全班判分失败却查不出原因。依据实测：
+   * 不支持视觉的模型带图仅 +16 prompt_tokens（图片被丢弃）；支持视觉的模型带图 +1021（正常）。
    */
   function assertModelSawImages(result, model) {
     const qs = result && Array.isArray(result.questions) ? result.questions : null
@@ -80,7 +80,7 @@
     return url.indexOf(location.origin) === 0
   }
 
-  /** 默认取图实现（浏览器）：URL → fetch → blob → dataURL（V1 候选，P0 spike 定稿） */
+  /** 默认取图实现（浏览器）：URL → fetch → blob → dataURL */
   async function defaultFetchDataUrl(url) {
     const res = await fetch(url, isSameOriginUrl(url) ? { credentials: 'include' } : undefined)
     if (!res.ok) throw new Error('取图失败 (' + res.status + ')')
@@ -173,7 +173,7 @@
     const recognized = result.name && String(result.name).trim() && String(result.name).trim() !== '(待识别)'
     const hasTeacherName = !!(student && student.name && String(student.name).trim())
     // 教师已录姓名 = 权威值：既不覆盖姓名，也不能被模型的 low 结论标成「姓名待确认」
-    // （既有缺陷 D1：教师填了姓名，判分后仍出现「姓名待确认」徽标）。
+    // （教师填了姓名时，判分后不应再出现「姓名待确认」徽标）。
     // 顺带治愈历史数据：此前被误标 low 的学生，重判后置信度回到 high。
     if (hasTeacherName) {
       patch.name_confidence = 'high'

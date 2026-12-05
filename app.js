@@ -1,10 +1,10 @@
 /**
- * app.js — 物理作业批改 Web 工作台（P0：M1 上传与任务管理）
+ * app.js — 物理作业批改 Web 工作台
  *
  * 视图：登录 → 上传向导（4 步）→ 任务列表 → 任务详情
  * 能力：客户端压缩（长边 1600/JPEG 0.85）+ 手动旋转 + 并行上传（并发 4）+
  *       同班同次归并 + 名册自动并入 + 任务详情图片预览 + 进度阶段条骨架。
- * 判分闭环（M3/M4/M5）为 P1，grader/worker.js 已就绪待接入。
+ * 判分闭环由 grader/worker.js 提供。
  */
 ;(function () {
   'use strict'
@@ -14,7 +14,6 @@
 
   var state = {
     adapters: null,
-    mode: null,
     user: null,
     draft: { className: '', hwCount: 1, stdImages: [], students: [] },
     tasks: [],
@@ -52,8 +51,8 @@
   }
   function setHeader(user) {
     $('#modeBadge').classList.remove('hidden')
-    $('#modeBadge').textContent = state.mode === 'cloud' ? '云模式' : '自部署'
-    $('#modeBadge').className = 'badge ' + (state.mode === 'cloud' ? 'cloud' : 'selfhost')
+    $('#modeBadge').textContent = '自部署'
+    $('#modeBadge').className = 'badge selfhost'
     if (user) {
       $('#userLabel').textContent = user.name || '已登录'
       $('#userLabel').classList.remove('hidden')
@@ -61,7 +60,7 @@
       $('#btnRosterNav').classList.remove('hidden')
       $('#btnSettings').classList.remove('hidden')
       // 登录后拉一次局域网状态（底栏要显示地址/开关状态）
-      if (window.LanView && state.mode !== 'cloud') window.LanView.refresh()
+      if (window.LanView) window.LanView.refresh()
     } else {
       $('#userLabel').classList.add('hidden')
       $('#btnLogout').classList.add('hidden')
@@ -329,7 +328,7 @@
     var totalSteps = 1 + d.stdImages.length + d.students.length * 2
     var doneSteps = 0
     // 上传失败必须显式暴露：旧实现 filter(r.ok) 静默丢图并重编号，
-    // 曾导致「答案图缺一页但页码顺延」——答案键与题目整体错位（缺陷 D4）。
+    // 曾导致「答案图缺一页但页码顺延」——答案键与题目整体错位。
     // 归一逻辑见 grader/upload.js（纯函数，有单测覆盖）。
     var failures = []
     function errMsg(e) { return (e && e.message) ? e.message : String(e) }
@@ -391,7 +390,7 @@
               rows.push({
                 idx: idx, name: st.name ? st.name.trim() : null,
                 // name_source 描述「姓名的来源」：教师手填=text；仅传了姓名图待识别=image；
-                // 都没提供=null（此前按「有无姓名图」推定，导致手填姓名被记成 image —— 缺陷 D2）
+                // 都没提供=null（此前按「有无姓名图」推定，导致手填姓名被记成 image）
                 name_source: st.name && st.name.trim() ? 'text' : (st.nameImg ? 'image' : null),
                 name_image_path: namePath, homework_image_paths: hwPaths, grading_status: 'pending',
               })
@@ -470,7 +469,7 @@
     if (head) head.innerHTML = stuHeadHtml(s)
   }
 
-  /* ---------------- 进度与轮询（P1-3 进度实时化） ---------------- */
+  /* ---------------- 进度与轮询 ---------------- */
   var pollers = { list: null, detail: null }
   function stopPollers() {
     if (pollers.list) { clearInterval(pollers.list); pollers.list = null }
@@ -601,7 +600,7 @@
       $('#btnReport').classList.toggle('hidden', !gradedN)
       if (!canRun) { setGateBtn(false); setGradeBtn(false) }
       // 答案图：可点开看原图，同一任务的答案图为一组可左右切换
-      // 必须按 index 排序渲染：DB 数组顺序不保证与页号一致（缺陷 D3：预览顺序错乱）
+      // 必须按 index 排序渲染：DB 数组顺序不保证与页号一致（否则预览顺序错乱）
       var stds = (task.standard_answer_images || []).slice().sort(function (a, b) {
         return (Number(a && a.index) || 0) - (Number(b && b.index) || 0)
       })
@@ -649,7 +648,7 @@
     })
   }
 
-  /* ---------------- 视图模块接线（P2-2：名册/复核/报告已拆到 views/） ---------------- */
+  /* ---------------- 视图模块接线（名册/复核/报告在 views/） ---------------- */
   var viewsReady = false
   function initViews() {
     if (viewsReady) return
@@ -702,7 +701,7 @@
     })
   }
 
-  /* ---------------- 闸门（M3 / P1-2） ---------------- */
+  /* ---------------- 闸门 ---------------- */
   function setGateBtn(running) {
     var btn = $('#btnGate')
     if (!btn) return
@@ -800,7 +799,7 @@
     })
   }
 
-  /* ---------------- 判分（M4 / P1-1，闸门前置 P1-2） ---------------- */
+  /* ---------------- 判分（闸门通过后执行） ---------------- */
   function setGradeBtn(running) {
     var btn = $('#btnGrade')
     if (!btn) return
@@ -816,7 +815,7 @@
     var cfg = window.APP_CONFIG.grading
     var taskGate = task.progress && task.progress.gate
     var settledGate = null
-    // 进度落库（P1-3）：逐生写入，串行化 + 在途合并，避免旧值后到覆盖新值
+    // 进度落库：逐生写入，串行化 + 在途合并，避免旧值后到覆盖新值
     var totalN = cur.students.length
     var alreadyGraded = cur.students.filter(function (s) { return s.grading_status === 'graded' }).length
     var progressState = Object.assign({}, task.progress || {})
@@ -951,12 +950,9 @@
     state.user = null
     setHeader(null)
     showView('login')
-    var cloud = $('#loginCloud'), local = $('#loginLocal')
-    cloud.classList.toggle('hidden', state.mode !== 'cloud')
-    local.classList.toggle('hidden', state.mode !== 'selfhost')
-    // 自部署：先问服务端是否已设过口令，未设过就显示「首次设置」而不是登录框
+    // 先问服务端是否已设过口令，未设过就显示「首次设置」而不是登录框
     var auth = state.adapters && state.adapters.auth
-    if (state.mode === 'selfhost' && auth && auth.setupState) {
+    if (auth && auth.setupState) {
       auth.setupState().then(function (s) {
         var needSetup = !!(s && s.initialized === false)
         $('#loginSetup').classList.toggle('hidden', !needSetup)
@@ -976,36 +972,6 @@
   }
 
   function bindLogin() {
-    // 云：手机 OTP
-    $('#btnSendCode').onclick = function () {
-      var phone = $('#phone').value.trim()
-      showErr('#phoneErr', '')
-      if (!/^1\d{10}$/.test(phone)) { showErr('#phoneErr', '请输入正确的 11 位手机号'); return }
-      var btn = this
-      btn.disabled = true
-      state.adapters.auth.sendPhoneCode(phone).then(function () {
-        toast('验证码已发送')
-        var left = 60
-        btn.textContent = left + 's 后重发'
-        var t = setInterval(function () {
-          left--
-          btn.textContent = left + 's 后重发'
-          if (left <= 0) { clearInterval(t); btn.disabled = false; btn.textContent = '获取验证码' }
-        }, 1000)
-      }).catch(function (e) {
-        btn.disabled = false
-        showErr('#loginErr', e.message)
-      })
-    }
-    $('#btnVerify').onclick = function () {
-      var phone = $('#phone').value.trim(), code = $('#code').value.trim()
-      showErr('#loginErr', '')
-      if (!/^\d{6}$/.test(code)) { showErr('#loginErr', '请输入 6 位验证码'); return }
-      state.adapters.auth.verifyPhoneCode(phone, code).then(afterLogin).catch(function (e) { showErr('#loginErr', e.message) })
-    }
-    $('#btnWbLogin').onclick = function () {
-      state.adapters.auth.signInWithWorkbuddy().catch(function (e) { showErr('#loginErr', e.message) })
-    }
     // 本地：首次设置口令（未初始化时显示）
     var btnSetup = $('#btnSetupPwd')
     if (btnSetup) {
@@ -1048,10 +1014,9 @@
     initViews()
     try {
       state.adapters = window.getAdapters()
-      state.mode = window.APP_MODE
     } catch (e) {
       showView('login')
-      showErr('#loginErr', '初始化失败：' + e.message + '（云模式需 config/publicConfig.js 真实配置）')
+      showErr('#loginErr', '初始化失败：' + e.message)
       return
     }
     bindLogin()

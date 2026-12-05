@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-tests/test_lan.py — 局域网访问与口令（P7-1）
+tests/test_lan.py — 局域网访问与口令
 
 为什么单独一个文件而不是塞进 smoke_server：
   本组测试要**改口令**与**改监听开关**，这两件事会影响服务的后续行为；

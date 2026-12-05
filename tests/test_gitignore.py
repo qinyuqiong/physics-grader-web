@@ -44,7 +44,6 @@ class IgnoreTest(unittest.TestCase):
         'local.db',
         '.env',
         '.env.production',
-        'config/publicConfig.js',
         'deploy.key',
         'secrets.yaml',
         'credentials.json',
@@ -69,10 +68,9 @@ class IgnoreTest(unittest.TestCase):
         'index.html',
         'app.js',
         'server/app.py',
-        'config/publicConfig.example.js',
+        'adapters/local.js',
         'electron/main.js',
         'electron/package.json',
-        'docs/sql/cloud_schema.sql',
         'ui/lightbox.js',
         'assets/icon.png',
         'grader/report.js',
@@ -109,8 +107,7 @@ class IgnoreTest(unittest.TestCase):
                     or 'node_modules/' in low
                     or low.endswith(('.db', '.sqlite', '.sqlite3', '.pyc',
                                      '.asar', '.zip', '.key', '.pem', '.exe'))
-                    or low.endswith('settings.json')
-                    or low == 'config/publicconfig.js'):
+                    or low.endswith('settings.json')):
                 bad.append(f)
         self.assertEqual(bad, [], '已有敏感文件被跟踪，需从索引移除：%s' % '、'.join(bad[:10]))
 

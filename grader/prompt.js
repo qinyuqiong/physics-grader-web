@@ -1,7 +1,7 @@
 /**
  * grader/prompt.js — 判分 Prompt 模板（纯函数）
  * 评分规则源自 grading_data/_rot2/_判分说明.md（《第十四章测试卷》口径），
- * 固化为可编辑模板（设计文档 M3：判分口径模板化，消灭「一次性判分说明」）。
+ * 固化为可编辑模板，统一判分口径。
  */
 (function (root, factory) {
   const api = factory()
@@ -43,7 +43,7 @@
   }
 
   /**
-   * 图片消息 content 片段（三候选由 P0 spike 定稿）：
+   * 图片消息 content 片段：
    *   V1 dataURL（首选）：{kind:'dataurl', url:'data:image/jpeg;base64,…'}
    *   V2 裸 base64：{kind:'bare64', url:'…'}
    *   V3 签名 URL：{kind:'url', url:'https://…'}（先传存储再取签名 URL）

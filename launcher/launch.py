@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-launcher/launch.py — 桌面双击启动器（P5-1 / M1）
+launcher/launch.py — 桌面双击启动器
 
 职责（只做这四件事，不掺业务逻辑）：
   1. 选端口：8731 起找首个空闲端口，避免"8731 被占就启动失败"

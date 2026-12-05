@@ -1,5 +1,5 @@
 /**
- * electron/backend.js — Python 后端进程管理（P6-1 E2）
+ * electron/backend.js — Python 后端进程管理
  *
  * 与 launcher/launch.py 是同一套规则的 JS 实现。**两份实现必然漂移**，
  * 所以判定语义由 tests/contract_port.json 单点定义，两端各跑一遍同一份期望值。

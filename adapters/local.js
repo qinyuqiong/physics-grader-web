@@ -1,12 +1,12 @@
 /**
  * adapters/local.js — 自部署模式适配器（同源 Python 服务 server/app.py）
  *
- * 与 cloud.js 同一套接口契约；Db/Storage/Auth 走 /api/*，LLM 走 /api/llm/chat（SSE 流式转发，
+ * 适配层统一接口：Db/Storage/Auth 走 /api/*，LLM 走 /api/llm/chat（SSE 流式转发，
  * Key 由服务端环境变量持有，严禁入前端）。
  */
 window.LocalAdapters = function () {
   const base = (window.APP_CONFIG && window.APP_CONFIG.selfhost && window.APP_CONFIG.selfhost.apiBase) || ''
-  // 推理模型（如 deepseek-flash）的 reasoning_content 也计入 completion 预算，
+  // 推理模型的 reasoning_content 也计入 completion 预算，
   // 不显式给上限时正文可能被推理内容挤空（finish_reason=length、content=""）。
   const DEFAULT_MAX_TOKENS = 8000
 

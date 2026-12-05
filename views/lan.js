@@ -1,12 +1,10 @@
 /**
- * views/lan.js — 页面底部的局域网访问状态条（P7-1）
+ * views/lan.js — 页面底部的局域网访问状态条
  *
  * 三种状态，对应三种真实处境：
  *   关闭       → 提示"仅本机可访问"，给一个去设置页的入口
  *   已开待重启 → 明确说"重启应用后生效"（监听地址是启动参数，热切换要拆 socket）
  *   已开生效   → 显示地址 + 复制 + 二维码
- *
- * 云模式没有 /api/lan（拉不到就整条隐藏），因此不影响既有部署形态。
  */
 (function (root, factory) {
   const api = factory()
@@ -50,7 +48,7 @@
     state = j
     if (!bar) return
 
-    // 拉不到（云模式、未登录、接口不存在）→ 整条不显示
+    // 拉不到（未登录、接口不存在）→ 整条不显示
     if (!j || typeof j.enabled !== 'boolean') {
       show(bar, false)
       return

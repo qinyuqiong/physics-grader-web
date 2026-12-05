@@ -1,5 +1,5 @@
 /**
- * grader/report.js — 班级学情报告（P2-1）
+ * grader/report.js — 班级学情报告
  *
  * 把已落库的判分结果整理成教师可直接使用的结论，并支持导出：
  *   - buildReport(students, absentNames, meta)：概览 / 逐题错误率 / 需重讲题 /
@@ -10,7 +10,7 @@
  *   - formatPercent / formatTime：显示格式化
  *
  * 口径：全班正确率与逐题错误率一律复用 grader/stats.js（含缺交按 0 分补入分母），
- * 未判学生不计入分母——与 P1-4/P1-5 的详情页、定稿统计保持一致，不另立口径。
+ * 未判学生不计入分母——与详情页、定稿统计保持一致，不另立口径。
  *
  * 浏览器挂 window.GraderReport；node 走 module.exports。
  */

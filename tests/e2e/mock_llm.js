@@ -7,8 +7,8 @@ const http = require('http')
 let gradeCalls = 0
 let gateCalls = 0
 let gateMatch = true
-let gradingDelayMs = 0 // 判分响应延迟（P1-3 进度测试用；闸门不受影响）
-let nameConfidence = 'high' // 姓名置信度（P1-5 复核测试用）
+let gradingDelayMs = 0 // 判分响应延迟（进度测试用；闸门不受影响）
+let nameConfidence = 'high' // 姓名置信度（复核测试用）
 
 const server = http.createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/mock/config') {

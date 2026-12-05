@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-tests/test_package.py — 打包脚本测试（P5-1 M3，stdlib 零依赖）
+tests/test_package.py — 打包脚本测试（stdlib 零依赖）
 
 覆盖：
   1. 产物完整性：运行必需文件都在（前端/判分/视图/适配/服务/启动器/入口/清单/说明）
-  2. 边界：tests/docs/scripts/.git/data/__pycache__/*.pyc 不进包；不含云模式真值与任何 Key
+  2. 边界：tests/docs/scripts/.git/data/__pycache__/*.pyc 不进包；不含任何 Key
   3. 清单可信：包清单.json 的 sha256 与磁盘文件逐项一致
   4. 幂等：连打两次，文件集合一致
   5. 体积合理（无运行时 < 5MB）
@@ -63,7 +63,7 @@ class PackageTest(unittest.TestCase):
             'styles/app.css',
             'views/absent.js', 'views/review.js', 'views/report.js', 'views/settings.js',
             'grader/settings.js', 'grader/report.js', 'grader/worker.js',
-            'adapters/local.js', 'adapters/cloud.js', 'adapters/index.js',
+            'adapters/local.js', 'adapters/index.js',
             'ui/thumb.js',
             'server/app.py',
             'launcher/launch.py',
@@ -80,7 +80,7 @@ class PackageTest(unittest.TestCase):
             if rel_dir.split('/')[0] in ('tests', 'docs', 'scripts', '.git', 'data', 'node_modules'):
                 bad.append(rel_dir + '/')
             for name in filenames:
-                if name.endswith(('.pyc', '.pyo', '.db', '.log')) or name == 'publicConfig.js':
+                if name.endswith(('.pyc', '.pyo', '.db', '.log')):
                     bad.append(os.path.join(rel_dir, name))
         self.assertEqual(bad, [], '不该进包的东西：%s' % bad[:5])
 
@@ -155,7 +155,7 @@ RUNTIME_CACHE = os.path.join(APP, '.cache', 'runtime')
 @unittest.skipUnless(os.path.isfile(os.path.join(RUNTIME_CACHE,
                     'python-3.13.12-embed-amd64.zip')), '本地无便携运行时缓存，跳过便携包测试')
 class PortableTest(unittest.TestCase):
-    """带运行时的包：目标机没装 Python 也能跑（M4）"""
+    """带运行时的包：目标机没装 Python 也能跑"""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='grader-pkg-portable-')

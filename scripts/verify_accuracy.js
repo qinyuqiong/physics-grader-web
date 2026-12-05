@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * scripts/verify_accuracy.js — 判分准确度真实验证（P0 遗留 #1）
+ * scripts/verify_accuracy.js — 判分准确度真实验证
  *
  * 目的：用【产品真实的判分代码路径】（grader/grading.js 装配 + grader/prompt.js 口径 +
  *       grader/validate.js 校验 + grader/worker.js 并发池）跑真实模型，再与历史任务的

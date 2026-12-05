@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * tests/electron_contract.js — JS 侧契约测试（P6-1 E2）
+ * tests/electron_contract.js — JS 侧契约测试
  *
  * 与 Python 侧（tests/test_electron.py :: ContractTest）跑同一份 tests/contract_port.json。
  * 不依赖 Electron 二进制：backend.js 只用到 node 内置模块，因此 CI 可直接跑。

@@ -1,5 +1,5 @@
 /**
- * ui/clipboard.js — 复制文本到剪贴板（P7-1）
+ * ui/clipboard.js — 复制文本到剪贴板
  *
  * 为什么要抽出来：复制逻辑原本在 report / settings / lan 三处各写一遍，
  * 且三处都只在「clipboard API 不存在」时降级——**API 存在但被拒绝时没有降级**。

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-tests/test_electron.py — Electron 桌面壳的静态契约测试（P6-1）
+tests/test_electron.py — Electron 桌面壳的静态契约测试
 
 设计原则：**不需要 Electron 二进制即可运行**。
 Electron 本体约 120MB，若让 CI 依赖它，门禁就变成"联网才能跑"。

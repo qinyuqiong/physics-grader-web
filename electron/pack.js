@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * electron/pack.js — @electron/packager 的薄封装（P6-1 E4）
+ * electron/pack.js — @electron/packager 的薄封装
  *
  * 职责单一：把 electron/ 打成 win32-x64 目录，并把两个额外资源拷进 resources/：
  *   resources/app-backend/  Python 后端（由 scripts/build_desktop.py 暂存）

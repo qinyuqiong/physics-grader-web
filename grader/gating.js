@@ -1,5 +1,5 @@
 /**
- * grader/gating.js — M3 答案匹配闸门（判分前置校验）
+ * grader/gating.js — 答案匹配闸门（判分前置校验）
  *
  * 抽查「前/中/后」3 名学生的试卷首页，与标准答案比对：题型数量、逐题抽样、物理事实反查。
  * 全部一致 → ready；任一不符 / 校验异常 → matching_failed（fail-closed），带证据与原因。

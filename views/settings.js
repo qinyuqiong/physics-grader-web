@@ -1,13 +1,12 @@
 /**
- * views/settings.js — 设置页（P4-1）
+ * views/settings.js — 设置页
  *
  * 职责：展示与修改「LLM 凭据 + 判分参数」。
- *   - 自部署：凭据保存到服务端 data/settings.json（服务端持久化，跨浏览器共享，保存后即时生效）
- *   - 云模式：凭据由平台管理，本页只可调整判分参数（存本机 localStorage）
+ *   凭据保存到服务端 data/settings.json（服务端持久化，跨浏览器共享，保存后即时生效）。
  *
  * 安全：前端永远拿不到明文 Key（服务端只回掩码）；「留空＝不修改」，勾选复选框才清除。
  * 依赖由 app.js 通过 init(host) 注入：
- *   host = { $, $$, escapeHtml, toast, showView, configAdapter(), applyGrading(grading), mode() }
+ *   host = { $, $$, escapeHtml, toast, showView, configAdapter(), applyGrading(grading) }
  */
 (function (root, factory) {
   const api = factory()
@@ -29,7 +28,7 @@
     throw new Error('缺少依赖模块: GraderSettings')
   }
 
-  var SOURCE_TEXT = { settings: '设置文件', env: '环境变量', default: '默认值', platform: '平台管理' }
+  var SOURCE_TEXT = { settings: '设置文件', env: '环境变量', default: '默认值' }
   var FIELD_LABEL = {
     'llm.base': 'LLM 端点', 'llm.model': '模型 ID', 'llm.apiKey': 'API Key',
     'grading.concurrency': '判分并发', 'grading.maxRetries': '重试次数', 'grading.baseDelayMs': '退避基数',
@@ -47,17 +46,12 @@
     const llm = view.llm || {}
     const gr = view.grading || {}
     const src = (view.sources && view.sources.llm) || {}
-    const cloud = !!view.cloud
-    const editableLlm = view.editable !== false && !cloud
+    const editableLlm = view.editable !== false
 
-    let html = '<div class="card"><h4>大模型接入</h4>'
-    if (cloud) {
-      html += '<p class="muted" style="margin-top:6px">云模式的模型与凭据由平台统一管理，此处仅可调整判分参数。</p>'
-    } else {
-      html += '<p class="muted" style="margin-top:6px">凭据保存在本机服务端（<code>data/settings.json</code>，权限 0600），' +
-        '网页与接口只回显掩码；保存后立即生效，无需重启服务。</p>'
-    }
-    html += '<label>LLM 端点（OpenAI 兼容）</label>' +
+    let html = '<div class="card"><h4>大模型接入</h4>' +
+      '<p class="muted" style="margin-top:6px">凭据保存在本机服务端（<code>data/settings.json</code>，权限 0600），' +
+      '网页与接口只回显掩码；保存后立即生效，无需重启服务。</p>' +
+      '<label>LLM 端点（OpenAI 兼容）</label>' +
       '<input type="text" id="setBase" value="' + h.escapeHtml(llm.base || '') + '" placeholder="https://api.openai.com/v1"' +
       (editableLlm ? '' : ' disabled') + '>' +
       '<p class="muted" style="margin-top:4px">当前来源：' + sourceTag(src.base || 'default') + '</p>' +
@@ -89,9 +83,8 @@
       '<p class="muted" style="margin-top:8px">并发越高判分越快，但上游限流概率上升；重试与退避用于应对网络抖动。</p>' +
       '</div>'
 
-    // 局域网访问（仅自部署）：默认关闭；开启前必须已自定义口令
-    if (!cloud) {
-      const lan = view.lan || {}
+    // 局域网访问：默认关闭；开启前必须已设置登录口令
+    const lan = view.lan || {}
       const canEnable = lan.canEnable !== false
       // 不用 disabled：灰掉的控件只会让人"点不动"，却不知道该去哪改。
       // 改为可点击 + 拦截 + 指路（滚到口令卡并聚焦新口令输入框）。
@@ -135,7 +128,6 @@
         '<button class="btn btn-sm" id="btnChangePwd" type="button">修改口令</button>' +
         '<span class="muted" id="pwdHint"></span></div>' +
         '</div>'
-    }
 
     // 数据与备份：数据在安装目录之外，老师必须知道"东西在哪"才谈得上备份
     html += '<div class="card"><h4>数据与备份</h4>' +
