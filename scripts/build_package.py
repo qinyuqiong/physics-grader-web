@@ -13,7 +13,7 @@ scripts/build_package.py — 产出「双击即用」的分发目录
   python scripts/build_package.py --out /tmp/x --version 0.11.0
 
 白名单原则：**运行必需**才进包；tests/docs/scripts/.git/data/__pycache__ 一律不进。
-凭据不进包：不含 config/publicConfig.js，也不含任何 Key。
+凭据不进包：不含任何 Key。
 """
 import argparse
 import hashlib
@@ -31,7 +31,6 @@ APP_NAME = '物理作业批改'
 # 运行必需：前端 + 判分纯逻辑 + 视图 + 适配层 + 自部署服务 + 启动器
 INCLUDE_DIRS = ['styles', 'views', 'grader', 'adapters', 'ui', 'server', 'launcher']
 INCLUDE_FILES = ['index.html', 'app.js', 'config.js']
-INCLUDE_CONFIG = ['config/publicConfig.example.js']   # 只带模板，不带真值
 
 # 明确不进包（即便将来出现在上述目录里）
 EXCLUDE_NAMES = {'__pycache__', '.git', '.pytest_cache', 'node_modules', 'data', 'dist'}
@@ -145,7 +144,7 @@ def collect_files(root):
     def add(abs_path, rel):
         out.append((abs_path, rel.replace(os.sep, '/')))
 
-    for f in INCLUDE_FILES + INCLUDE_CONFIG:
+    for f in INCLUDE_FILES:
         src = os.path.join(root, f)
         if os.path.isfile(src):
             add(src, f)

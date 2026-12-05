@@ -8,7 +8,6 @@
 .env
 .env.*
 *.local
-config/publicConfig.js
 .npmrc
 .pypirc
 *.pem

@@ -78,9 +78,8 @@ async function setRoster(page, cls, names) {
   const badResponses = []
   page.on('pageerror', (e) => jsErrors.push(String(e.message || e)))
   page.on('response', (r) => {
-    // favicon 与 config/publicConfig.js（selfhost 设计内 404）除外
-    if (r.status() >= 400 && r.url().indexOf('favicon') === -1 &&
-        r.url().indexOf('publicConfig.js') === -1) {
+    // favicon 除外
+    if (r.status() >= 400 && r.url().indexOf('favicon') === -1) {
       badResponses.push(r.status() + ' ' + r.url().slice(0, 120))
     }
   })
@@ -664,7 +663,7 @@ async function setRoster(page, cls, names) {
     check('勾选后清除已保存的 Key', true)
     await page.screenshot({ path: FIX + '/v-settings.png', fullPage: true })
 
-    check('全程无页面 JS 错误与失败请求（favicon/publicConfig 除外）',
+    check('全程无页面 JS 错误与失败请求（favicon 除外）',
       jsErrors.length === 0 && badResponses.length === 0,
       (jsErrors.slice(0, 2).join(' | ') + ' ' + badResponses.slice(0, 3).join(' | ')).slice(0, 300))
 

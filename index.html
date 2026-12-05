@@ -24,23 +24,7 @@
   <!-- 登录 -->
   <section id="view-login" class="card">
     <h3>登录</h3>
-    <div id="loginCloud" class="hidden">
-      <p class="muted">云模式：使用手机短信验证码或 WorkBuddy 账号登录（OAuth 需在已发布的 HTTPS 域名下完成）。</p>
-      <label>手机号</label>
-      <div class="row">
-        <input type="tel" id="phone" placeholder="11 位手机号" maxlength="11" style="max-width:200px">
-        <button id="btnSendCode" class="btn" type="button">获取验证码</button>
-      </div>
-      <p id="phoneErr" class="muted hidden" style="color:#b91c1c"></p>
-      <label>验证码</label>
-      <div class="row">
-        <input type="text" id="code" placeholder="6 位验证码" maxlength="6" style="max-width:200px">
-        <button id="btnVerify" class="btn btn-primary" type="button">登录</button>
-      </div>
-      <label>或</label>
-      <button id="btnWbLogin" class="btn" type="button">使用 WorkBuddy 登录</button>
-    </div>
-    <div id="loginLocal" class="hidden">
+    <div id="loginLocal">
       <div id="loginSetup" class="hidden">
         <p class="muted">首次使用：请设置登录口令（至少 8 位）。口令只以哈希保存在本机数据目录，不回显。</p>
         <label>设置口令</label>
@@ -232,15 +216,7 @@
 <div id="modal" class="hidden"><div class="box"><h3 id="modalTitle"></h3><div id="modalBody"></div>
   <div class="actions"><button class="btn" id="modalCancel">取消</button><button class="btn btn-primary" id="modalOk">确认</button></div></div></div>
 
-<script src="config/publicConfig.js"></script><!-- selfhost 模式 404 无害 -->
 <script src="config.js"></script>
-<script>
-// 云模式才加载 Cloud SDK：自部署模式不依赖 CDN，避免海外/校园网不可达时阻塞整体启动
-if (window.APP_CONFIG.mode === 'cloud') {
-  document.write('<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"><\/script>')
-}
-</script>
-<script src="adapters/cloud.js"></script>
 <script src="adapters/local.js"></script>
 <script src="adapters/index.js"></script>
 <script src="grader/format.js"></script>

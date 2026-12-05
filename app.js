@@ -14,7 +14,6 @@
 
   var state = {
     adapters: null,
-    mode: null,
     user: null,
     draft: { className: '', hwCount: 1, stdImages: [], students: [] },
     tasks: [],
@@ -52,8 +51,8 @@
   }
   function setHeader(user) {
     $('#modeBadge').classList.remove('hidden')
-    $('#modeBadge').textContent = state.mode === 'cloud' ? '云模式' : '自部署'
-    $('#modeBadge').className = 'badge ' + (state.mode === 'cloud' ? 'cloud' : 'selfhost')
+    $('#modeBadge').textContent = '自部署'
+    $('#modeBadge').className = 'badge selfhost'
     if (user) {
       $('#userLabel').textContent = user.name || '已登录'
       $('#userLabel').classList.remove('hidden')
@@ -61,7 +60,7 @@
       $('#btnRosterNav').classList.remove('hidden')
       $('#btnSettings').classList.remove('hidden')
       // 登录后拉一次局域网状态（底栏要显示地址/开关状态）
-      if (window.LanView && state.mode !== 'cloud') window.LanView.refresh()
+      if (window.LanView) window.LanView.refresh()
     } else {
       $('#userLabel').classList.add('hidden')
       $('#btnLogout').classList.add('hidden')
@@ -951,12 +950,9 @@
     state.user = null
     setHeader(null)
     showView('login')
-    var cloud = $('#loginCloud'), local = $('#loginLocal')
-    cloud.classList.toggle('hidden', state.mode !== 'cloud')
-    local.classList.toggle('hidden', state.mode !== 'selfhost')
-    // 自部署：先问服务端是否已设过口令，未设过就显示「首次设置」而不是登录框
+    // 先问服务端是否已设过口令，未设过就显示「首次设置」而不是登录框
     var auth = state.adapters && state.adapters.auth
-    if (state.mode === 'selfhost' && auth && auth.setupState) {
+    if (auth && auth.setupState) {
       auth.setupState().then(function (s) {
         var needSetup = !!(s && s.initialized === false)
         $('#loginSetup').classList.toggle('hidden', !needSetup)
@@ -976,36 +972,6 @@
   }
 
   function bindLogin() {
-    // 云：手机 OTP
-    $('#btnSendCode').onclick = function () {
-      var phone = $('#phone').value.trim()
-      showErr('#phoneErr', '')
-      if (!/^1\d{10}$/.test(phone)) { showErr('#phoneErr', '请输入正确的 11 位手机号'); return }
-      var btn = this
-      btn.disabled = true
-      state.adapters.auth.sendPhoneCode(phone).then(function () {
-        toast('验证码已发送')
-        var left = 60
-        btn.textContent = left + 's 后重发'
-        var t = setInterval(function () {
-          left--
-          btn.textContent = left + 's 后重发'
-          if (left <= 0) { clearInterval(t); btn.disabled = false; btn.textContent = '获取验证码' }
-        }, 1000)
-      }).catch(function (e) {
-        btn.disabled = false
-        showErr('#loginErr', e.message)
-      })
-    }
-    $('#btnVerify').onclick = function () {
-      var phone = $('#phone').value.trim(), code = $('#code').value.trim()
-      showErr('#loginErr', '')
-      if (!/^\d{6}$/.test(code)) { showErr('#loginErr', '请输入 6 位验证码'); return }
-      state.adapters.auth.verifyPhoneCode(phone, code).then(afterLogin).catch(function (e) { showErr('#loginErr', e.message) })
-    }
-    $('#btnWbLogin').onclick = function () {
-      state.adapters.auth.signInWithWorkbuddy().catch(function (e) { showErr('#loginErr', e.message) })
-    }
     // 本地：首次设置口令（未初始化时显示）
     var btnSetup = $('#btnSetupPwd')
     if (btnSetup) {
@@ -1048,10 +1014,9 @@
     initViews()
     try {
       state.adapters = window.getAdapters()
-      state.mode = window.APP_MODE
     } catch (e) {
       showView('login')
-      showErr('#loginErr', '初始化失败：' + e.message + '（云模式需 config/publicConfig.js 真实配置）')
+      showErr('#loginErr', '初始化失败：' + e.message)
       return
     }
     bindLogin()

@@ -535,8 +535,8 @@ test('toWorkerStudents 把 grading_status 映射为 gradingStatus', () => {
 })
 
 /* ================= 7. index.html 脚本图完整性 ================= */
-// 回归：adapters/cloud.js 与 adapters/local.js 曾未被 index.html 加载，
-// 导致 getAdapters() 必抛「LocalAdapters is not a function」。
+// 回归：适配器脚本必须出现在 index.html 的 script 图中，
+// 否则 getAdapters() 会因缺少 LocalAdapters 而抛错。
 /* ================= 5. upload.js ================= */
 section('grader/upload.js')
 const upload = require(path.join(ROOT, 'grader', 'upload.js'))
@@ -572,22 +572,22 @@ section('index.html 脚本图')
 const fs = require('fs')
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 const htmlScripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1])
-const localJsFiles = ['adapters/cloud.js', 'adapters/local.js', 'adapters/index.js',
+const localJsFiles = ['adapters/local.js', 'adapters/index.js',
   'grader/format.js', 'grader/stats.js', 'grader/validate.js', 'grader/prompt.js',
   'grader/worker.js', 'grader/grading.js', 'grader/upload.js', 'grader/gating.js', 'grader/progress.js', 'grader/roster.js', 'grader/review.js', 'grader/report.js', 'grader/settings.js',
   'ui/thumb.js', 'ui/qrcode-generator.js', 'ui/qr.js', 'ui/clipboard.js',
   'views/absent.js', 'views/review.js', 'views/report.js', 'views/settings.js', 'views/lan.js',
   'config.js', 'app.js']
 
-test('index.html 引用的本地脚本全部存在（publicConfig.js 为云模式可选真值，放行）', () => {
-  const optional = ['config/publicConfig.js'] // selfhost 模式 404 无害；真值文件已 gitignore
+test('index.html 引用的本地脚本全部存在', () => {
   const missing = htmlScripts.filter((s) => s.indexOf('://') === -1 &&
-    optional.indexOf(s) === -1 && !fs.existsSync(path.join(ROOT, s)))
+    !fs.existsSync(path.join(ROOT, s)))
   assert.deepStrictEqual(missing, [])
 })
-test('index.html 加载 adapters/cloud.js 与 adapters/local.js', () => {
-  assert.ok(htmlScripts.includes('adapters/cloud.js'), '缺少 adapters/cloud.js')
+test('index.html 加载 adapters/local.js 与 adapters/index.js', () => {
   assert.ok(htmlScripts.includes('adapters/local.js'), '缺少 adapters/local.js')
+  assert.ok(htmlScripts.includes('adapters/index.js'), '缺少 adapters/index.js')
+  assert.ok(!htmlScripts.includes('adapters/cloud.js'), '云模式已删除，不应再加载 adapters/cloud.js')
 })
 test('index.html 加载全部 grader 模块', () => {
   for (const m of ['format', 'stats', 'validate', 'prompt', 'worker', 'grading']) {
