@@ -513,7 +513,7 @@ test('studentPatchFromResult 有姓名图但有录入姓名时不覆盖（教师
   const patch = grading.studentPatchFromResult({ idx: 1, name: '张三', name_source: 'image' }, result, 'x')
   assert.ok(!('name' in patch))
 })
-test('studentPatchFromResult 教师已录姓名时不标「姓名待确认」（缺陷 D1 回归）', () => {
+test('studentPatchFromResult 教师已录姓名时不标「姓名待确认」（回归）', () => {
   // 既有缺陷：教师手填姓名，模型给 low → 复核页仍出现「姓名待确认」徽标
   const result = { name: '(待识别)', nameConfidence: 'low', questions: [], score: 1, totalScore: 2, summary: '' }
   const patch = grading.studentPatchFromResult({ idx: 3, name: '张三', name_source: 'text' }, result, 'x')
@@ -1352,14 +1352,14 @@ async function runGradingAsyncTests() {
   })
 
   atest('集成：模型未收到图片（空题目+图片无法识别）时给出可诊断错误', async () => {
-    // 实测样本：deepseek-v4-pro 无视觉能力，图片被静默丢弃后的返回
+    // 模拟不支持视觉的模型：图片被静默丢弃后的返回
     const noVision = JSON.stringify({
       name: '(待识别)', nameConfidence: 'low', questions: [], score: 0, totalScore: 0,
       summary: '图片无法识别，无法批改该生作业，请重新上传清晰图片。',
     })
     const adapters = makeMockAdapters(() => noVision)
     const deps = grading.createGradingDeps({
-      adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk, model: 'deepseek-v4-pro',
+      adapters, task: GRADE_TASK, fetchImageAsDataUrl: fetchOk, model: 'no-vision-model',
     })
     await assert.rejects(() => deps.gradeStudent(GRADE_STUS[0]), /不支持多模态/)
   })

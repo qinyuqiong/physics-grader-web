@@ -6,7 +6,7 @@
  */
 window.LocalAdapters = function () {
   const base = (window.APP_CONFIG && window.APP_CONFIG.selfhost && window.APP_CONFIG.selfhost.apiBase) || ''
-  // 推理模型（如 deepseek-flash）的 reasoning_content 也计入 completion 预算，
+  // 推理模型的 reasoning_content 也计入 completion 预算，
   // 不显式给上限时正文可能被推理内容挤空（finish_reason=length、content=""）。
   const DEFAULT_MAX_TOKENS = 8000
 

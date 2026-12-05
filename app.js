@@ -328,7 +328,7 @@
     var totalSteps = 1 + d.stdImages.length + d.students.length * 2
     var doneSteps = 0
     // 上传失败必须显式暴露：旧实现 filter(r.ok) 静默丢图并重编号，
-    // 曾导致「答案图缺一页但页码顺延」——答案键与题目整体错位（缺陷 D4）。
+    // 曾导致「答案图缺一页但页码顺延」——答案键与题目整体错位。
     // 归一逻辑见 grader/upload.js（纯函数，有单测覆盖）。
     var failures = []
     function errMsg(e) { return (e && e.message) ? e.message : String(e) }
@@ -390,7 +390,7 @@
               rows.push({
                 idx: idx, name: st.name ? st.name.trim() : null,
                 // name_source 描述「姓名的来源」：教师手填=text；仅传了姓名图待识别=image；
-                // 都没提供=null（此前按「有无姓名图」推定，导致手填姓名被记成 image —— 缺陷 D2）
+                // 都没提供=null（此前按「有无姓名图」推定，导致手填姓名被记成 image）
                 name_source: st.name && st.name.trim() ? 'text' : (st.nameImg ? 'image' : null),
                 name_image_path: namePath, homework_image_paths: hwPaths, grading_status: 'pending',
               })
@@ -600,7 +600,7 @@
       $('#btnReport').classList.toggle('hidden', !gradedN)
       if (!canRun) { setGateBtn(false); setGradeBtn(false) }
       // 答案图：可点开看原图，同一任务的答案图为一组可左右切换
-      // 必须按 index 排序渲染：DB 数组顺序不保证与页号一致（缺陷 D3：预览顺序错乱）
+      // 必须按 index 排序渲染：DB 数组顺序不保证与页号一致（否则预览顺序错乱）
       var stds = (task.standard_answer_images || []).slice().sort(function (a, b) {
         return (Number(a && a.index) || 0) - (Number(b && b.index) || 0)
       })
