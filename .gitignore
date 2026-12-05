@@ -52,7 +52,9 @@ dist-desktop/
 dist-desktop.old-*/
 dist-exe*/
 dist-build-*/
-dist-installer/
+dist-installer*/
+dist-portable-*/
+*.sha256
 runtime/
 *.asar
 *.zip
