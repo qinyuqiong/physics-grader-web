@@ -1,0 +1,32 @@
+# 版权与第三方组件
+
+本仓库的原创代码以 Apache License 2.0 授权，全文见根目录 `LICENSE`。
+
+Apache-2.0 第 4(d) 条要求分发时保留本 NOTICE，第 4(b) 条要求修改过的文件作出显著说明。二次开发、二次分发时请一并保留本文件，并在修改的文件中注明改动。
+
+## 本项目
+
+- 物理作业批改（physics-grader-web）
+- Copyright 2026 yuqiong
+- Apache License 2.0
+
+## 运行时与第三方组件
+
+以下组件随安装包或仓库一并分发，各自遵循其原有许可证，本项目不对其主张任何权利。
+
+| 组件 | 版本 | 许可证 | 说明 |
+| --- | --- | --- | --- |
+| Electron | 45.1.0 | MIT | 桌面外壳；安装包内 `LICENSE` 为其许可证全文 |
+| Chromium | 随 Electron | BSD 3-Clause 等 | 渲染内核；安装包内 `LICENSES.chromium.html` 含全部声明 |
+| Node.js | 随 Electron | MIT | 主进程运行时 |
+| Python（embeddable） | 3.13.12 | PSF License 2.0 | 本地后端运行时；随包内 `resources/runtime/LICENSE.txt` |
+| QR Code Generator for JavaScript | 无版本号 | MIT | `ui/qrcode-generator.js`，Copyright (c) 2009 Kazuhiko Arase；“QR Code”为 DENSO WAVE 注册商标 |
+| @electron/packager | 20.x | BSD-2-Clause | 仅构建期使用，不进安装包 |
+| electron-builder | 25.x | MIT | 仅构建期使用，不进安装包 |
+
+## 分发注意
+
+1. 以安装包或绿色版形式分发时，不得删除安装目录内的 `LICENSE`、`LICENSES.chromium.html` 与 `resources/runtime/LICENSE.txt`。
+2. 以源码形式分发时，保留仓库根目录的 `LICENSE` 与本文件。
+3. Electron 与 Chromium 的名称与商标不属于本项目，不得用于暗示官方背书。
+4. 模型接口由其提供方按其服务条款提供，本项目只做本地转发，不转售模型能力。

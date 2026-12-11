@@ -68,6 +68,13 @@ README = '''物理作业批改（桌面版）
 
 若桌面版无法启动
   可用同目录（或旧版本包）中的「启动.vbs」以浏览器方式打开，功能完全一致。
+
+版权与许可（Apache License 2.0）
+  本软件原创代码以 Apache License 2.0 授权，Copyright 2026 yuqiong。
+  本目录中的 LICENSE 为许可证全文，NOTICE 为版权与第三方组件声明；
+  resources/runtime/LICENSE.txt 为便携 Python 运行时许可证，
+  LICENSES.chromium.html 为 Chromium 及全部第三方组件声明。
+  转载或再分发时请完整保留上述文件，不得删除。
 '''
 
 
@@ -79,6 +86,14 @@ def should_skip(name):
     if name in EXCLUDE_NAMES:
         return True
     return name.endswith(EXCLUDE_SUFFIX)
+
+
+def _copy_with_notice(src, dst):
+    """拷贝许可证类文本：统一转 UTF-8 并保留反斜杠，避免 Windows 路径被当成转义"""
+    with open(src, encoding='utf-8') as fh:
+        text = fh.read()
+    with open(dst, 'w', encoding='utf-8', newline='') as fh:
+        fh.write(text)
 
 
 def stage_backend(dst):
@@ -103,10 +118,10 @@ def stage_backend(dst):
                 shutil.copy2(os.path.join(dirpath, fn), os.path.join(target_dir, fn))
                 count += 1
 
-    for fn in INCLUDE_FILES:
+    for fn in INCLUDE_FILES + ['LICENSE', 'NOTICE']:
         src = os.path.join(ROOT, fn)
         if os.path.isfile(src):
-            shutil.copy2(src, os.path.join(dst, fn))
+            _copy_with_notice(src, os.path.join(dst, fn))
             count += 1
 
     if not os.path.isfile(os.path.join(dst, 'server', 'app.py')):
@@ -344,6 +359,13 @@ def main():
     print('    裁剪语言包…')
     n_rm, freed = prune_locales(product)
     print('    删除 %d 个语言包，释放 %.1f MB' % (n_rm, freed / 1024.0 / 1024.0))
+
+    # Apache-2.0 第 4(d) 条：分发目录顶层保留 LICENSE 与 NOTICE
+    for fn in ('LICENSE', 'NOTICE'):
+        src = os.path.join(ROOT, fn)
+        if os.path.isfile(src):
+            _copy_with_notice(src, os.path.join(product, fn))
+            print('    写入 %s' % fn)
 
     size = dir_size_mb(product)
     print('    产物：%s（%.1f MB）' % (product, size))

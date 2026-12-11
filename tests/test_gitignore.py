@@ -79,6 +79,8 @@ class IgnoreTest(unittest.TestCase):
         'tests/run_all.js',
         'scripts/build_desktop.py',
         'README.md',
+        'LICENSE',
+        'NOTICE',
         '.gitignore',
     ]
 

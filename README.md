@@ -128,3 +128,13 @@ python scripts/build_desktop.py --out dist-exe --zip           # 只要免安装
 
 面向中学物理教师的个人自用工具：Windows 桌面端，界面是网页，数据全部留在本机。
 
+## 许可证
+
+本项目以 [Apache License 2.0](LICENSE) 授权，Copyright 2026 yuqiong。
+
+- 二次开发时请保留 `LICENSE`，被修改的文件注明改动（Apache-2.0 第 4(b) 条）。
+- 分发源码或安装包时请一并保留根目录的 `NOTICE`（第 4(d) 条）。
+- 第三方组件（Electron、Chromium、Node.js、Python、二维码库）各自的许可证与分发注意事项见 [NOTICE](NOTICE)。
+- 分发时不要删除安装目录里的 `LICENSE`、`LICENSES.chromium.html` 与 `resources/runtime/LICENSE.txt`。
+
+
