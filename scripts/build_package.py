@@ -30,7 +30,7 @@ APP_NAME = '物理作业批改'
 
 # 运行必需：前端 + 判分纯逻辑 + 视图 + 适配层 + 自部署服务 + 启动器
 INCLUDE_DIRS = ['styles', 'views', 'grader', 'adapters', 'ui', 'server', 'launcher']
-INCLUDE_FILES = ['index.html', 'app.js', 'config.js']
+INCLUDE_FILES = ['index.html', 'app.js', 'config.js', 'LICENSE', 'NOTICE']
 
 # 明确不进包（即便将来出现在上述目录里）
 EXCLUDE_NAMES = {'__pycache__', '.git', '.pytest_cache', 'node_modules', 'data', 'dist'}
@@ -205,6 +205,11 @@ def write_usage(path, version):
   日志：数据目录下的 logs\\app.log（设置页也会显示路径）
   常见：提示"没有可用模型" → 设置页的 API Key 未填或无效
         端口被占 → 启动器会自动换端口，不会启动失败
+
+七、版权与许可
+  本软件原创代码以 Apache License 2.0 授权，Copyright 2026 yuqiong。
+  本目录中的 LICENSE 为许可证全文，NOTICE 为版权与第三方组件声明。
+  转载或再分发时请完整保留这两个文件，不得删除。
 ''' % (version, APP_NAME, APP_NAME)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(text)

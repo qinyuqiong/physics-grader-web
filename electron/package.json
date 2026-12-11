@@ -6,6 +6,7 @@
   "main": "main.js",
   "private": true,
   "author": "yuqiong",
+  "license": "Apache-2.0",
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev"
